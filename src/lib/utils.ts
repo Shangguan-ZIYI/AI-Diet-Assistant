@@ -18,22 +18,33 @@ export function serializeJSON(value: unknown): string {
   return JSON.stringify(value);
 }
 
+/**
+ * "YYYY-MM-DD" in the *local* timezone. (toISOString() is UTC, which made
+ * "today" roll over at 08:00 in China and at 19:00 on the US east coast.)
+ */
 export function formatDate(date: Date): string {
-  return date.toISOString().split("T")[0];
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 export function todayString(): string {
   return formatDate(new Date());
 }
 
-export function getGreeting(): string {
-  const hour = new Date().getHours();
-  if (hour >= 5 && hour < 12) return "早上好";
-  if (hour >= 12 && hour < 14) return "中午好";
-  if (hour >= 14 && hour < 18) return "下午好";
-  return "晚上好";
+export type GreetingKey = "morning" | "noon" | "afternoon" | "evening";
+
+/** Time-of-day key; the text comes from the dictionary (`t.greeting[key]`). */
+export function getGreetingKey(date = new Date()): GreetingKey {
+  const hour = date.getHours();
+  if (hour >= 5 && hour < 12) return "morning";
+  if (hour >= 12 && hour < 14) return "noon";
+  if (hour >= 14 && hour < 18) return "afternoon";
+  return "evening";
 }
 
+/** Season name for AI prompts (prompts are written in Chinese). */
 export function getCurrentSeason(): string {
   const month = new Date().getMonth() + 1;
   if (month >= 3 && month <= 5) return "春季";
@@ -42,21 +53,9 @@ export function getCurrentSeason(): string {
   return "冬季";
 }
 
-export function getMealSlotLabel(slot: string): string {
-  const labels: Record<string, string> = {
-    breakfast: "早餐",
-    lunch: "午餐",
-    dinner: "晚餐",
-    snack: "加餐",
-  };
-  return labels[slot] ?? slot;
-}
-
-export function getDifficultyLabel(difficulty: string): string {
-  const labels: Record<string, string> = {
-    easy: "简单",
-    medium: "中等",
-    hard: "较难",
-  };
-  return labels[difficulty] ?? difficulty;
+/** Parse a numeric form field; empty or invalid → null. */
+export function toNumberOrNull(value: string, integer = false): number | null {
+  if (value.trim() === "") return null;
+  const n = integer ? Number.parseInt(value, 10) : Number.parseFloat(value);
+  return Number.isFinite(n) ? n : null;
 }

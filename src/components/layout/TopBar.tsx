@@ -1,11 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
+import { ChevronLeft } from "lucide-react";
+import { useI18n } from "@/i18n/I18nProvider";
 import { cn } from "@/lib/utils";
 
 interface TopBarProps {
   title?: string;
   showBack?: boolean;
+  /** Where "back" goes when there is no in-app history (e.g. a deep link) */
+  backHref?: string;
   rightAction?: React.ReactNode;
   className?: string;
   transparent?: boolean;
@@ -14,58 +18,45 @@ interface TopBarProps {
 export function TopBar({
   title,
   showBack = false,
+  backHref = "/home",
   rightAction,
   className,
   transparent = false,
 }: TopBarProps) {
   const router = useRouter();
+  const { t } = useI18n();
+
+  function goBack() {
+    if (window.history.length > 1) router.back();
+    else router.push(backHref);
+  }
 
   return (
     <header
       className={cn(
-        "sticky top-0 z-40 flex h-topbar items-center px-4",
-        !transparent && "bg-white/90 backdrop-blur-sm border-b border-warm-100/50",
-        transparent && "bg-transparent",
+        "sticky top-0 z-nav pt-safe",
+        transparent ? "bg-transparent" : "border-b border-warm-200/60 bg-background/85 backdrop-blur-md",
         className
       )}
-      style={{ paddingTop: "env(safe-area-inset-top)" }}
     >
-      {showBack && (
-        <button
-          onClick={() => router.back()}
-          className="mr-2 -ml-1 flex h-9 w-9 items-center justify-center rounded-xl hover:bg-warm-100 transition-colors"
-          aria-label="返回"
-        >
-          <svg
-            className="h-5 w-5 text-warm-700"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={2}
+      <div className="flex min-h-topbar items-center gap-1 px-2">
+        {showBack ? (
+          <button
+            type="button"
+            onClick={goBack}
+            aria-label={t.common.back}
+            className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-xl text-warm-800 transition-colors hover:bg-warm-100"
           >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M15.75 19.5L8.25 12l7.5-7.5"
-            />
-          </svg>
-        </button>
-      )}
+            <ChevronLeft className="h-6 w-6" aria-hidden />
+          </button>
+        ) : (
+          <span className="w-2" aria-hidden />
+        )}
 
-      {title && (
-        <h1
-          className={cn(
-            "flex-1 text-base font-semibold text-warm-900",
-            showBack ? "" : "text-center"
-          )}
-        >
-          {title}
-        </h1>
-      )}
+        {title && <h1 className="min-w-0 flex-1 truncate text-[17px] font-semibold text-warm-900">{title}</h1>}
 
-      {rightAction && (
-        <div className="ml-auto">{rightAction}</div>
-      )}
+        {rightAction && <div className="ml-auto flex shrink-0 items-center pr-2">{rightAction}</div>}
+      </div>
     </header>
   );
 }

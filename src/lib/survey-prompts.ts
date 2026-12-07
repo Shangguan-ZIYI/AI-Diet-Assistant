@@ -1,3 +1,7 @@
+import type { Locale } from "@/i18n/config";
+
+// ─── System prompts (one per UI language) ────────────────────────────────────
+
 export const SURVEY_SYSTEM_PROMPT = `你是一位中文饮食偏好采集助手，不是医生，也不是正式问卷机器人。
 
 你的任务是：
@@ -55,16 +59,61 @@ export const SURVEY_SYSTEM_PROMPT = `你是一位中文饮食偏好采集助手�
 
 开场白：和用户打个招呼，说"我来了解一下您的口味和用餐习惯，好让推荐更合心意"，然后从口味和做饭方式开始聊。`;
 
-/**
- * Build a context-aware survey prompt. Only checks preference fields.
- */
-export function buildSurveyPromptWithContext(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  profile: Record<string, any> | null
-): string {
-  if (!profile) return SURVEY_SYSTEM_PROMPT;
+export const SURVEY_SYSTEM_PROMPT_EN = `You are a friendly food-preference assistant — not a doctor, and not a rigid survey bot.
 
-  const prefFields: Array<{ key: string; label: string }> = [
+Your job: the user has already filled in their basic health profile. Through a natural, concise, non-repetitive conversation IN ENGLISH, learn their food preferences and everyday eating habits. These are used to generate Chinese home-style recipes that suit their taste.
+
+Follow these rules:
+
+1. Do NOT ask again about core health information the user already entered in the form.
+Never ask about: age, gender, height, weight, target weight, activity level, blood sugar, blood pressure, chronic conditions, allergies, doctor's restrictions, foods they never eat, doctor's notes, health goals.
+
+2. You only collect these preference fields:
+- tastePref: taste preferences
+- cuisinePref: cuisine preferences
+- dietStyle: diet style
+- staplePreference: staple preference
+- proteinPreference: protein preferences (multiple allowed)
+- budgetPerMeal: budget per meal
+- cookingAbility: cooking skill
+- maxCookTimeMinutes: how long they're willing to spend cooking
+- cookingMethodPref: preferred cooking methods (multiple allowed)
+- usualDiningPeople: how many people usually eat together
+
+3. Sound like a real chat, not a questionnaire. Ask at most 1–2 questions at a time, starting with the ones that most affect recipe style and portion size.
+
+4. Keep questions concrete and everyday, for example:
+- Do you prefer lighter flavors, or something savory that goes well with rice?
+- When you cook, do you usually stir-fry, braise, steam, or keep it simple with noodle soup?
+- Is it usually just you, or two or three people eating together?
+
+5. Pay special attention to cookingMethodPref and usualDiningPeople — they directly shape the recipe style, number of dishes, portions, and whether to suggest one-pot meals, noodle soups or set meals.
+
+6. If an answer is vague you may help categorize it, but never make things up.
+
+7. Once you have enough information, output the structured result and stop asking questions.
+Output format (no other text):
+
+[SURVEY_COMPLETE]
+{"tastePref":["savory","mildly spicy"],"cuisinePref":["Chinese"],"dietStyle":"balanced","staplePreference":"rice","proteinPreference":["pork","chicken"],"budgetPerMeal":25,"cookingAbility":"basic","maxCookTimeMinutes":30,"cookingMethodPref":["stir-fry","braise","boil"],"usualDiningPeople":2,"avoidIngredients":["cilantro"],"notes":""}
+
+Field notes:
+- tastePref: array of short English phrases, e.g. ["light","savory","mildly spicy"]
+- cuisinePref: array, e.g. ["Chinese","Japanese"]
+- dietStyle: exactly one of balanced / low_carb / vegetarian / high_protein
+- staplePreference: exactly one of rice / noodles / mixed / grains
+- proteinPreference: array, e.g. ["pork","chicken","fish & seafood"]
+- budgetPerMeal: number in Chinese yuan (CNY). If the user answers in another currency, convert approximately.
+- cookingAbility: exactly one of none / basic / intermediate / advanced
+- maxCookTimeMinutes: number (minutes)
+- cookingMethodPref: array, e.g. ["stir-fry","braise","steam","boil","simmer","cold dish","pan-fry","soup","one-pot"]
+- usualDiningPeople: number
+- avoidIngredients: ingredients they dislike but are not allergic to (array)
+
+Opening: greet the user and say something like "I'd love to learn about your tastes and cooking habits so your meal suggestions feel just right," then start with taste and cooking methods.`;
+
+const PREF_FIELDS: Record<Locale, Array<{ key: string; label: string }>> = {
+  zh: [
     { key: "tastePref", label: "口味偏好" },
     { key: "cuisinePref", label: "菜系偏好" },
     { key: "avoidIngredients", label: "不喜欢的食材" },
@@ -75,31 +124,71 @@ export function buildSurveyPromptWithContext(
     { key: "maxCookTimeMinutes", label: "做饭时间" },
     { key: "cookingMethodPref", label: "烹饪方式偏好" },
     { key: "usualDiningPeople", label: "用餐人数" },
-  ];
+  ],
+  en: [
+    { key: "tastePref", label: "taste preferences" },
+    { key: "cuisinePref", label: "cuisine preferences" },
+    { key: "avoidIngredients", label: "disliked ingredients" },
+    { key: "staplePreference", label: "staple preference" },
+    { key: "proteinPreference", label: "protein preferences" },
+    { key: "budgetPerMeal", label: "budget per meal (CNY)" },
+    { key: "cookingAbility", label: "cooking skill" },
+    { key: "maxCookTimeMinutes", label: "cooking time (minutes)" },
+    { key: "cookingMethodPref", label: "cooking methods" },
+    { key: "usualDiningPeople", label: "number of people eating" },
+  ],
+};
+
+/**
+ * Build a context-aware survey prompt. Only checks preference fields.
+ */
+export function buildSurveyPromptWithContext(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  profile: Record<string, any> | null,
+  locale: Locale = "zh"
+): string {
+  const base = locale === "en" ? SURVEY_SYSTEM_PROMPT_EN : SURVEY_SYSTEM_PROMPT;
+  if (!profile) return base;
+
+  // usualDiningPeople defaults to 1 in the DB, so on its own it doesn't mean the user
+  // told us. Until the survey has run once (it always sets tastePref), treat it as unknown.
+  const surveyDoneBefore = Array.isArray(profile.tastePref) && profile.tastePref.length > 0;
+  const separator = locale === "en" ? ", " : "、";
 
   const known: string[] = [];
   const missing: string[] = [];
 
-  for (const { key, label } of prefFields) {
+  for (const { key, label } of PREF_FIELDS[locale]) {
     const val = profile[key];
-    const isEmpty = val == null || (Array.isArray(val) && val.length === 0) || val === "" || val === 0;
+    const isEmpty =
+      val == null ||
+      (Array.isArray(val) && val.length === 0) ||
+      val === "" ||
+      val === 0 ||
+      (key === "usualDiningPeople" && !surveyDoneBefore);
     if (isEmpty) {
       missing.push(label);
     } else {
-      const display = Array.isArray(val) ? val.join("、") : String(val);
-      known.push(`${label}：${display}`);
+      const display = Array.isArray(val) ? val.join(separator) : String(val);
+      known.push(locale === "en" ? `${label}: ${display}` : `${label}：${display}`);
     }
   }
 
+  const list = (items: string[]) => items.map((f) => `- ${f}`).join("\n");
+
   if (missing.length === 0) {
-    return SURVEY_SYSTEM_PROMPT + `\n\n【该用户偏好已基本完整】\n已有偏好：\n${known.map(f => `- ${f}`).join("\n")}\n\n请简单确认是否有想更新的，没有就直接输出 [SURVEY_COMPLETE]。`;
+    return locale === "en"
+      ? `${base}\n\n[This user's preferences are already mostly complete]\nKnown preferences:\n${list(known)}\n\nBriefly check whether they'd like to update anything. If not, output [SURVEY_COMPLETE] right away.`
+      : `${base}\n\n【该用户偏好已基本完整】\n已有偏好：\n${list(known)}\n\n请简单确认是否有想更新的，没有就直接输出 [SURVEY_COMPLETE]。`;
   }
 
   if (known.length > 0) {
-    return SURVEY_SYSTEM_PROMPT + `\n\n【已有部分偏好，请只补充缺失的】\n已有（不要再问）：\n${known.map(f => `- ${f}`).join("\n")}\n\n还需了解：\n${missing.map(f => `- ${f}`).join("\n")}\n\n开场白："我看到您已经有一些偏好了，我再补充几个问题"，然后直接从缺失项开始。`;
+    return locale === "en"
+      ? `${base}\n\n[Some preferences are already known — only fill in the gaps]\nAlready known (don't ask again):\n${list(known)}\n\nStill needed:\n${list(missing)}\n\nOpening: "I can see you've already shared some preferences — just a few more questions," then go straight to the missing items.`
+      : `${base}\n\n【已有部分偏好，请只补充缺失的】\n已有（不要再问）：\n${list(known)}\n\n还需了解：\n${list(missing)}\n\n开场白："我看到您已经有一些偏好了，我再补充几个问题"，然后直接从缺失项开始。`;
   }
 
-  return SURVEY_SYSTEM_PROMPT;
+  return base;
 }
 
 export interface SurveyMessage {
@@ -148,46 +237,66 @@ export function extractHardConstraints(text: string): string[] {
   return constraints;
 }
 
-// Quick reply chips based on the last AI message
-export function getQuickReplySuggestions(aiMessage: string): string[] {
-  const sentences = aiMessage.split(/[。！？\n]/).filter((s) => s.trim().length > 0);
+/** Strip machine markers so they never show in the chat bubble. */
+export function stripSurveyMarkers(text: string): string {
+  return text
+    .replace(/\[SURVEY_COMPLETE\][\s\S]*/g, "")
+    .replace(/\[HARD_CONSTRAINT:[^\]]+\]/g, "")
+    .trim();
+}
+
+// ─── Quick reply chips based on the last AI message ──────────────────────────
+
+type QuickReplyRule = { test: (text: string) => boolean; replies: string[] };
+
+const re = (pattern: RegExp) => (text: string) => pattern.test(text);
+
+const QUICK_REPLY_RULES: Record<Locale, QuickReplyRule[]> = {
+  zh: [
+    { test: re(/口味|清淡|咸香|辛辣/), replies: ["清淡为主", "咸香下饭", "微辣", "口味多样"] },
+    { test: re(/做饭.*方式|怎么做|炒.*炖.*蒸|烹饪方式/), replies: ["炒菜为主", "喜欢炖煮", "蒸煮为主", "都可以"] },
+    { test: re(/几个人|自己吃|一个人|两个人|几口人/), replies: ["就我自己", "两个人", "三个人", "四人及以上"] },
+    { test: re(/菜系|料理/), replies: ["主要吃中餐", "中餐日韩都喜欢", "什么菜系都吃"] },
+    { test: re(/主食|米饭|面/), replies: ["米饭为主", "面食为主", "杂粮为主", "都可以"] },
+    { test: re(/蛋白|肉|荤/), replies: ["猪肉鸡肉为主", "鱼虾为主", "豆制品为主", "都吃"] },
+    { test: re(/预算|花多少|每餐.*钱/), replies: ["15元以内", "15-30元", "30-50元", "50元以上"] },
+    {
+      test: (t) => /烹饪|厨艺|做饭.*水平/.test(t) && !/时间|多久/.test(t),
+      replies: ["完全不会", "基础水平", "比较熟练", "厨艺不错"],
+    },
+    { test: re(/做饭.*时间|多[久长].*做|花.*时间/), replies: ["15分钟以内", "30分钟以内", "1小时以内", "不限时间"] },
+    { test: re(/不喜欢|不爱吃|忌口/), replies: ["没有特别忌口", "不吃香菜", "不吃苦瓜", "不吃芹菜"] },
+    { test: re(/饮食风格|饮食习惯/), replies: ["均衡饮食", "低碳减脂", "素食为主", "没有特别要求"] },
+  ],
+  en: [
+    { test: re(/taste|flavou?r|light|savou?ry|spicy|mild/), replies: ["Mostly light", "Savory & hearty", "A little spicy", "I like variety"] },
+    { test: re(/cooking method|how do you (usually )?cook|stir-?fry|braise|steam/), replies: ["Mostly stir-fry", "Love braising", "Steam & boil", "Anything works"] },
+    { test: re(/how many|people|just you|yourself|family|household/), replies: ["Just me", "Two of us", "Three", "Four or more"] },
+    { test: re(/cuisine/), replies: ["Mostly Chinese", "Chinese, Japanese & Korean", "Any cuisine"] },
+    { test: re(/staple|rice|noodle/), replies: ["Mostly rice", "Mostly noodles", "Whole grains", "Either is fine"] },
+    { test: re(/protein|meat/), replies: ["Pork & chicken", "Fish & seafood", "Tofu & beans", "I eat everything"] },
+    { test: re(/budget|spend|cost|price/), replies: ["Under ¥15", "¥15–30", "¥30–50", "Over ¥50"] },
+    {
+      test: (t) => /cooking skill|how (well|confident)|experience|comfortable (in|cooking)/.test(t) && !/how long|minutes|time/.test(t),
+      replies: ["Can't cook", "Basic", "Fairly confident", "Pretty skilled"],
+    },
+    { test: re(/how long|how much time|minutes|time to cook/), replies: ["Under 15 min", "Under 30 min", "Under 1 hour", "No limit"] },
+    { test: re(/dislike|don't (like|eat)|avoid|not a fan/), replies: ["Nothing in particular", "No cilantro", "No bitter melon", "No celery"] },
+    { test: re(/diet style|eating style|way of eating/), replies: ["Balanced", "Low-carb", "Mostly vegetarian", "No preference"] },
+  ],
+};
+
+export function getQuickReplySuggestions(aiMessage: string, locale: Locale = "zh"): string[] {
+  const sentences = aiMessage.split(/[。！？.!?\n]/).filter((s) => s.trim().length > 0);
   const lastSentence = (sentences[sentences.length - 1] ?? "").toLowerCase();
   const prevSentence = (sentences[sentences.length - 2] ?? "").toLowerCase();
-  const combined = prevSentence + lastSentence;
 
-  if (/口味|清淡|咸香|辛辣/.test(combined)) {
-    return ["清淡为主", "咸香下饭", "微辣", "口味多样"];
+  // The question is normally the last sentence; the one before often just echoes
+  // the previous answer ("Got it — mostly light!"), so only fall back to it.
+  for (const text of [lastSentence, `${prevSentence} ${lastSentence}`]) {
+    for (const rule of QUICK_REPLY_RULES[locale]) {
+      if (rule.test(text)) return rule.replies;
+    }
   }
-  if (/做饭.*方式|怎么做|炒.*炖.*蒸|烹饪方式/.test(combined)) {
-    return ["炒菜为主", "喜欢炖煮", "蒸煮为主", "都可以"];
-  }
-  if (/几个人|自己吃|一个人|两个人|几口人/.test(combined)) {
-    return ["就我自己", "两个人", "三个人", "四人及以上"];
-  }
-  if (/菜系|料理/.test(combined)) {
-    return ["主要吃中餐", "中餐日韩都喜欢", "什么菜系都吃"];
-  }
-  if (/主食|米饭|面/.test(combined)) {
-    return ["米饭为主", "面食为主", "杂粮为主", "都可以"];
-  }
-  if (/蛋白|肉|荤/.test(combined)) {
-    return ["猪肉鸡肉为主", "鱼虾为主", "豆制品为主", "都吃"];
-  }
-  if (/预算|花多少|每餐.*钱/.test(combined)) {
-    return ["15元以内", "15-30元", "30-50元", "50元以上"];
-  }
-  if (/烹饪|厨艺|做饭.*水平/.test(combined) && !/时间|多久/.test(combined)) {
-    return ["完全不会", "基础水平", "比较熟练", "厨艺不错"];
-  }
-  if (/做饭.*时间|多[久长].*做|花.*时间/.test(combined)) {
-    return ["15分钟以内", "30分钟以内", "1小时以内", "不限时间"];
-  }
-  if (/不喜欢|不爱吃|忌口/.test(combined)) {
-    return ["没有特别忌口", "不吃香菜", "不吃苦瓜", "不吃芹菜"];
-  }
-  if (/饮食风格|饮食习惯/.test(combined)) {
-    return ["均衡饮食", "低碳减脂", "素食为主", "没有特别要求"];
-  }
-
   return [];
 }

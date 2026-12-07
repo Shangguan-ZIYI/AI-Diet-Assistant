@@ -1,18 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
-import { RegisterSchema } from "@/lib/validations";
+import { apiError } from "@/lib/api";
+import { RegisterSchema, localizeZodError } from "@/lib/validations";
+import { getServerI18n } from "@/i18n/server";
+import { format } from "@/i18n/config";
 
 export async function POST(req: NextRequest) {
+  const { t } = await getServerI18n();
+
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
     const parsed = RegisterSchema.safeParse(body);
 
     if (!parsed.success) {
-      return NextResponse.json(
-        { success: false, error: { code: "VALIDATION_ERROR", message: parsed.error.errors[0].message } },
-        { status: 400 }
-      );
+      return apiError("VALIDATION_ERROR", localizeZodError(parsed.error, t), 400);
     }
 
     const { identifier, password, name } = parsed.data;
@@ -22,16 +24,12 @@ export async function POST(req: NextRequest) {
     const phone = isPhone ? identifier : null;
     const email = isPhone ? null : identifier;
 
-    // Check existing
     const existing = await prisma.user.findFirst({
-      where: { OR: [phone ? { phone } : {}, email ? { email } : {}].filter(Boolean) as { phone?: string; email?: string }[] },
+      where: phone ? { phone } : { email },
     });
 
     if (existing) {
-      return NextResponse.json(
-        { success: false, error: { code: "DUPLICATE", message: isPhone ? "该手机号已注册" : "该邮箱已注册" } },
-        { status: 409 }
-      );
+      return apiError("DUPLICATE", isPhone ? t.api.duplicatePhone : t.api.duplicateEmail, 409);
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
@@ -41,7 +39,7 @@ export async function POST(req: NextRequest) {
         phone,
         email,
         passwordHash,
-        name: name ?? (isPhone ? `用户${identifier.slice(-4)}` : identifier.split("@")[0]),
+        name: name ?? (isPhone ? format(t.api.defaultUserName, { suffix: identifier.slice(-4) }) : identifier.split("@")[0]),
         onboardingState: {
           create: {
             currentStep: "profile-setup",
@@ -55,9 +53,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true, data: user }, { status: 201 });
   } catch (err) {
     console.error("Register error:", err);
-    return NextResponse.json(
-      { success: false, error: { code: "SERVER_ERROR", message: "注册失败，请稍后重试" } },
-      { status: 500 }
-    );
+    return apiError("SERVER_ERROR", t.api.registerFailed, 500);
   }
 }

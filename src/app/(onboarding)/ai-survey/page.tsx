@@ -1,43 +1,68 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
+import { ArrowRight, Check, LoaderCircle, PartyPopper, RotateCcw, SendHorizontal, Sparkles, X } from "lucide-react";
+import { useI18n } from "@/i18n/I18nProvider";
 import { useAiChat } from "@/hooks/useAiChat";
-import { cn } from "@/lib/utils";
-import type { SurveyResult } from "@/lib/survey-prompts";
+import { RichText } from "@/components/shared/RichText";
+import { Button } from "@/components/ui/Button";
+import { fieldLabel, formatProfileValue } from "@/lib/profile-options";
+import { stripSurveyMarkers, type SurveyResult } from "@/lib/survey-prompts";
 import type { UserProfileData } from "@/lib/user-profile";
+import { cn } from "@/lib/utils";
+
+type Diff = Record<string, { old: unknown; new: unknown; accepted: boolean }>;
+
+function AssistantAvatar({ size = "md" }: { size?: "sm" | "md" }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-primary-500 to-primary-700 text-white shadow-sm",
+        size === "sm" ? "h-7 w-7" : "h-10 w-10"
+      )}
+    >
+      <Sparkles className={size === "sm" ? "h-3.5 w-3.5" : "h-5 w-5"} />
+    </span>
+  );
+}
+
+function markOnboardingComplete() {
+  // keepalive: the request survives the navigation that follows it
+  return fetch("/api/onboarding/complete", { method: "POST", keepalive: true }).catch(() => {});
+}
 
 export default function AiSurveyPage() {
+  const router = useRouter();
+  const { t, fmt } = useI18n();
   const [isUpdate, setIsUpdate] = useState(false);
   const [existingProfile, setExistingProfile] = useState<UserProfileData | null>(null);
   const [profileLoaded, setProfileLoaded] = useState(false);
-  const { messages, isStreaming, quickReplies, extractedResult, sendMessage, startSurvey } = useAiChat(
-    isUpdate ? "update" : "initial",
-    existingProfile
-  );
+  const { messages, isStreaming, quickReplies, extractedResult, sendMessage, startSurvey, retry } = useAiChat(existingProfile);
   const [input, setInput] = useState("");
   const [saving, setSaving] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
-  const [diffFields, setDiffFields] = useState<Record<string, { old: unknown; new: unknown; accepted: boolean }>>({});
+  const [diffFields, setDiffFields] = useState<Diff>({});
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const started = useRef(false);
 
-  // Check if user already has profile (update mode)
+  // Existing preferences → "update" mode (shows a diff before saving)
   useEffect(() => {
     fetch("/api/user-profile")
       .then((r) => r.json())
       .then((data) => {
         if (data.success && data.data) {
           setExistingProfile(data.data);
-          if (data.data.tastePref?.length > 0) {
-            setIsUpdate(true);
-          }
+          if (data.data.tastePref?.length > 0) setIsUpdate(true);
         }
-        setProfileLoaded(true);
       })
-      .catch(() => { setProfileLoaded(true); });
+      .catch(() => {})
+      .finally(() => setProfileLoaded(true));
   }, []);
 
-  // Start survey after profile is loaded (so context-aware prompt is used)
+  // Start once the profile is loaded, so the context-aware prompt is used
   useEffect(() => {
     if (profileLoaded && !started.current) {
       started.current = true;
@@ -45,291 +70,306 @@ export default function AiSurveyPage() {
     }
   }, [profileLoaded, startSurvey]);
 
-  // Scroll to bottom on new messages
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, quickReplies]);
 
-  // Handle survey completion
+  // Survey finished
   useEffect(() => {
     if (!extractedResult || saving) return;
-
     if (isUpdate && existingProfile) {
-      // Update mode: compute diff and show confirmation
       const diff = computeDiff(existingProfile, extractedResult);
       if (Object.keys(diff).length === 0) {
-        // No changes
         saveAndRedirect(extractedResult, {});
       } else {
         setDiffFields(diff);
         setShowConfirm(true);
       }
     } else {
-      // Initial mode: save directly
       saveAndRedirect(extractedResult, null);
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [extractedResult]);
 
-  async function saveAndRedirect(result: SurveyResult, acceptedChanges: Record<string, { old: unknown; new: unknown; accepted: boolean }> | null) {
+  async function saveAndRedirect(result: SurveyResult, acceptedChanges: Diff | null) {
     setSaving(true);
     try {
-      // Build the data to save
       let profileData: Record<string, unknown>;
       if (acceptedChanges === null) {
-        // Initial: save everything from result
         profileData = { ...result };
-        delete (profileData as Record<string, unknown>).notes;
+        delete profileData.notes;
       } else {
-        // Update: only save accepted fields
         profileData = {};
         for (const [field, { new: newVal, accepted }] of Object.entries(acceptedChanges)) {
-          if (accepted) {
-            profileData[field] = newVal;
-          }
+          if (accepted) profileData[field] = newVal;
         }
       }
 
-      // Save to unified profile
       if (Object.keys(profileData).length > 0) {
-        const profileRes = await fetch("/api/user-profile", {
+        await fetch("/api/user-profile", {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(profileData),
         });
-        console.log("[survey] profile save:", profileRes.status, await profileRes.json().catch(() => null));
       }
 
-      // Mark onboarding as complete — MUST succeed before redirect
-      const completeRes = await fetch("/api/onboarding/complete", { method: "POST" });
-      const completeData = await completeRes.json().catch(() => null);
-      console.log("[survey] onboarding complete:", completeRes.status, completeData);
+      await markOnboardingComplete();
 
-      if (!completeRes.ok) {
-        console.error("[survey] Failed to mark onboarding complete!", completeData);
-      }
-
-      // Save survey session (non-blocking for redirect)
+      // Conversation log (not used for meal generation)
       fetch("/api/survey-session", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        keepalive: true,
         body: JSON.stringify({
           messages: messages.map((m) => ({ role: m.role, content: m.content })),
           extractedResult: result,
-          suggestedUpdates: acceptedChanges ? Object.fromEntries(
-            Object.entries(acceptedChanges).map(([k, v]) => [k, v.new])
-          ) : null,
+          suggestedUpdates: acceptedChanges
+            ? Object.fromEntries(Object.entries(acceptedChanges).map(([k, v]) => [k, v.new]))
+            : null,
           appliedFields: acceptedChanges
             ? Object.entries(acceptedChanges).filter(([, v]) => v.accepted).map(([k]) => k)
             : Object.keys(profileData),
           status: "applied",
         }),
       }).catch((e) => console.error("[survey] session save error:", e));
-
-      // Hard navigation — wait a bit for user to see success message
-      setTimeout(() => { window.location.href = "/home"; }, 1500);
     } catch (err) {
       console.error("[survey] Save error:", err);
-      // Still try to mark complete even on error
-      await fetch("/api/onboarding/complete", { method: "POST" }).catch(() => {});
-      setTimeout(() => { window.location.href = "/home"; }, 1500);
+      await markOnboardingComplete();
+    } finally {
+      // Hard navigation so the home page refetches; short pause to show the success card
+      setTimeout(() => {
+        window.location.href = "/home";
+      }, 1500);
     }
   }
 
-  function handleConfirmDiff() {
-    if (!extractedResult) return;
-    saveAndRedirect(extractedResult, diffFields);
+  function close() {
+    markOnboardingComplete();
+    if (window.history.length > 1) router.back();
+    else router.replace("/home");
   }
 
-  function handleSend() {
-    const text = input.trim();
-    if (!text || isStreaming) return;
+  function handleSend(text = input) {
+    const value = text.trim();
+    if (!value || isStreaming) return;
     setInput("");
-    sendMessage(text);
+    sendMessage(value);
+    inputRef.current?.focus();
   }
 
-  function handleKeyDown(e: React.KeyboardEvent) {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
-  }
-
-  // Diff confirmation UI
+  // ── Diff confirmation ──
   if (showConfirm) {
+    const acceptedCount = Object.values(diffFields).filter((v) => v.accepted).length;
     return (
-      <div className="flex flex-1 flex-col h-dvh">
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-warm-100 bg-white">
-          <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-500">
-            <span className="text-white text-sm font-bold">健</span>
-          </div>
+      <div className="flex h-dvh flex-col">
+        <header className="flex items-center gap-3 border-b border-warm-100 bg-white px-4 pb-3 pt-[max(12px,env(safe-area-inset-top))]">
+          <AssistantAvatar />
           <div>
-            <div className="text-sm font-semibold text-warm-900">确认更新</div>
-            <div className="text-xs text-warm-400">以下信息有变化，请确认是否更新</div>
+            <h1 className="text-[15px] font-semibold text-warm-900">{t.survey.confirmTitle}</h1>
+            <p className="text-xs text-warm-500">{t.survey.confirmSubtitle}</p>
           </div>
-        </div>
-        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+        </header>
+
+        <ul className="flex-1 space-y-3 overflow-y-auto bg-background px-4 py-4">
           {Object.entries(diffFields).map(([field, { old: oldVal, new: newVal, accepted }]) => (
-            <div key={field} className={cn("rounded-2xl border p-4 transition-colors",
-              accepted ? "bg-primary-50 border-primary-200" : "bg-warm-50 border-warm-200"
-            )}>
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-sm font-medium text-warm-800">{FIELD_LABELS[field] ?? field}</span>
+            <li
+              key={field}
+              className={cn(
+                "rounded-3xl border p-4 transition-colors",
+                accepted ? "border-primary-200 bg-white shadow-card" : "border-warm-200 bg-warm-50"
+              )}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-semibold text-warm-900">{fieldLabel(t, field)}</span>
                 <button
-                  onClick={() => setDiffFields((prev) => ({
-                    ...prev,
-                    [field]: { ...prev[field], accepted: !prev[field].accepted },
-                  }))}
-                  className={cn("px-3 py-1 rounded-full text-xs font-medium border transition-all",
-                    accepted ? "bg-primary-500 text-white border-primary-500" : "bg-white text-warm-500 border-warm-300"
+                  type="button"
+                  aria-pressed={accepted}
+                  onClick={() =>
+                    setDiffFields((prev) => ({ ...prev, [field]: { ...prev[field], accepted: !prev[field].accepted } }))
+                  }
+                  className={cn(
+                    "inline-flex h-9 cursor-pointer items-center gap-1 rounded-full border px-3.5 text-xs font-semibold transition-colors",
+                    accepted ? "border-primary-600 bg-primary-600 text-white" : "border-warm-300 bg-white text-warm-600"
                   )}
                 >
-                  {accepted ? "已接受" : "跳过"}
+                  {accepted && <Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden />}
+                  {accepted ? t.survey.accepted : t.survey.skipped}
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <div>
-                  <span className="text-warm-400">当前值</span>
-                  <div className="text-warm-600 mt-1">{formatValue(oldVal)}</div>
+              <div className="mt-3 grid grid-cols-[1fr_auto_1fr] items-start gap-2 text-xs">
+                <div className="min-w-0">
+                  <p className="text-warm-500">{t.survey.current}</p>
+                  <p className="mt-1 break-words text-warm-700">{formatProfileValue(t, field, oldVal)}</p>
                 </div>
-                <div>
-                  <span className="text-primary-500">建议更新为</span>
-                  <div className="text-primary-700 font-medium mt-1">{formatValue(newVal)}</div>
+                <ArrowRight className="mt-5 h-4 w-4 text-warm-400" aria-hidden />
+                <div className="min-w-0">
+                  <p className="text-primary-700">{t.survey.suggested}</p>
+                  <p className="mt-1 break-words font-semibold text-primary-900">{formatProfileValue(t, field, newVal)}</p>
                 </div>
               </div>
-            </div>
+            </li>
           ))}
-        </div>
-        <div className="px-4 pb-6 pt-2 space-y-2">
-          <button
-            onClick={handleConfirmDiff}
+        </ul>
+
+        <div className="space-y-2 border-t border-warm-100 bg-white px-4 pb-[max(20px,env(safe-area-inset-bottom))] pt-3">
+          <Button onClick={() => extractedResult && saveAndRedirect(extractedResult, diffFields)} loading={saving}>
+            {saving ? t.common.saving : fmt(t.survey.apply, { n: acceptedCount })}
+          </Button>
+          <Button
+            variant="ghost"
+            size="md"
             disabled={saving}
-            className="w-full py-3.5 rounded-xl bg-primary-500 text-white font-semibold hover:bg-primary-600 active:scale-[0.98] transition-all disabled:opacity-60"
+            onClick={() => {
+              window.location.href = "/home";
+            }}
           >
-            {saving ? "保存中…" : `确认更新（${Object.values(diffFields).filter((v) => v.accepted).length} 项）`}
-          </button>
-          <button
-            onClick={() => { window.location.href = "/home"; }}
-            className="w-full py-2.5 rounded-xl text-warm-500 text-sm font-medium text-center hover:text-warm-700 transition-colors"
-          >
-            放弃更新
-          </button>
+            {t.survey.discard}
+          </Button>
         </div>
       </div>
     );
   }
 
+  // ── Chat ──
+  const visible = messages.filter((m) => !m.hidden);
+
   return (
-    <div className="flex flex-1 flex-col h-dvh">
-      {/* Header */}
-      <div className="flex items-center gap-3 px-4 py-3 border-b border-warm-100 bg-white">
-        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary-500">
-          <span className="text-white text-sm font-bold">健</span>
+    <div className="flex h-dvh flex-col">
+      <header className="flex items-center gap-3 border-b border-warm-100 bg-white px-2 pb-2 pt-[max(8px,env(safe-area-inset-top))]">
+        <button
+          type="button"
+          onClick={close}
+          aria-label={t.common.close}
+          className="flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl text-warm-700 transition-colors hover:bg-warm-100"
+        >
+          <X className="h-5 w-5" aria-hidden />
+        </button>
+        <AssistantAvatar />
+        <div className="min-w-0">
+          <h1 className="text-[15px] font-semibold text-warm-900">{t.survey.name}</h1>
+          <p className="truncate text-xs text-warm-500">{t.survey.role}</p>
         </div>
-        <div>
-          <div className="text-sm font-semibold text-warm-900">小健</div>
-          <div className="text-xs text-warm-400">饮食偏好助手</div>
+      </header>
+
+      <div className="flex-1 overflow-y-auto bg-background px-4 py-4" aria-live="polite">
+        <p className="mb-4 text-center text-[11px] font-medium text-warm-500">{t.survey.intro}</p>
+        <div className="space-y-3">
+          {visible.map((msg, i) => {
+            const isUser = msg.role === "user";
+            const text = isUser ? msg.content : stripSurveyMarkers(msg.content);
+            // The completion message is only machine-readable JSON — the card below replaces it
+            if (!isUser && !text && !msg.isStreaming) return null;
+            return (
+              <div key={i} className={cn("flex items-end gap-2", isUser ? "justify-end" : "justify-start")}>
+                {!isUser && <AssistantAvatar size="sm" />}
+                <div
+                  className={cn(
+                    "max-w-[80%] whitespace-pre-line rounded-3xl px-4 py-2.5 text-[15px] leading-relaxed animate-fade-in",
+                    isUser && "rounded-br-lg bg-primary-600 text-white",
+                    !isUser && !msg.isError && "rounded-bl-lg border border-warm-200/70 bg-white text-warm-900 shadow-card",
+                    msg.isError && "rounded-bl-lg border border-red-200 bg-red-50 text-red-800"
+                  )}
+                >
+                  {text && <RichText text={text} />}
+                  {msg.isStreaming && !text && (
+                    <span className="inline-flex gap-1 py-1.5" aria-label={t.common.loading}>
+                      {[0, 1, 2].map((j) => (
+                        <span
+                          key={j}
+                          className="inline-block h-1.5 w-1.5 rounded-full bg-warm-400 animate-pulse-dot"
+                          style={{ animationDelay: `${j * 0.2}s` }}
+                        />
+                      ))}
+                    </span>
+                  )}
+                  {msg.isError && i === visible.length - 1 && (
+                    <button
+                      type="button"
+                      onClick={retry}
+                      className="mt-2 flex cursor-pointer items-center gap-1.5 text-sm font-semibold text-red-700 underline-offset-2 hover:underline"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden />
+                      {t.common.retry}
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+
+          {extractedResult && !showConfirm && (
+            <div className="flex justify-center pt-2">
+              <div className="w-full max-w-xs rounded-3xl border border-primary-200 bg-primary-50 px-5 py-4 text-center animate-pop" role="status">
+                <PartyPopper className="mx-auto h-8 w-8 text-primary-600" aria-hidden />
+                <p className="mt-2 text-sm font-semibold text-primary-900">
+                  {isUpdate ? t.survey.comparing : t.survey.done}
+                </p>
+                <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-primary-800/80">
+                  <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                  {saving ? t.survey.saving : t.survey.redirecting}
+                </p>
+              </div>
+            </div>
+          )}
         </div>
-        {messages.length > 0 && !extractedResult && (
-          <button
-            onClick={async () => {
-              await fetch("/api/onboarding/complete", { method: "POST" });
-              window.location.href = "/home";
-            }}
-            className="ml-auto text-xs text-warm-400 hover:text-warm-600"
-          >
-            跳过
-          </button>
-        )}
-      </div>
-
-      {/* Messages */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-        {messages.map((msg, i) => (
-          <div key={i} className={cn("flex", msg.role === "user" ? "justify-end" : "justify-start")}>
-            {msg.role === "assistant" && (
-              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-primary-500 mr-2 mt-0.5 flex-shrink-0">
-                <span className="text-white text-xs font-bold">健</span>
-              </div>
-            )}
-            <div className={cn(
-              "max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed",
-              msg.role === "user"
-                ? "bg-primary-500 text-white rounded-tr-sm"
-                : "bg-warm-100 text-warm-900 rounded-tl-sm"
-            )}>
-              {msg.content.replace(/\[SURVEY_COMPLETE\][\s\S]*/g, "").replace(/\[HARD_CONSTRAINT:[^\]]+\]/g, "").trim() || (msg.isStreaming ? "" : msg.content)}
-              {msg.isStreaming && (
-                <span className="inline-flex gap-1 ml-1">
-                  {[0, 1, 2].map((j) => (
-                    <span key={j} className="inline-block h-1.5 w-1.5 rounded-full bg-warm-400 animate-pulse-dot"
-                      style={{ animationDelay: `${j * 0.2}s` }} />
-                  ))}
-                </span>
-              )}
-            </div>
-          </div>
-        ))}
-
-        {extractedResult && !showConfirm && (
-          <div className="flex justify-center">
-            <div className="bg-primary-50 border border-primary-200 rounded-2xl px-5 py-4 text-center max-w-xs">
-              <div className="text-2xl mb-2">🎉</div>
-              <div className="text-sm font-semibold text-primary-800">
-                {isUpdate ? "信息采集完成，正在对比变更…" : "信息采集完成！"}
-              </div>
-              <div className="text-xs text-primary-600 mt-1">
-                {saving ? "正在保存…" : "正在跳转到首页…"}
-              </div>
-            </div>
-          </div>
-        )}
-
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Quick replies */}
-      {quickReplies.length > 0 && !isStreaming && !extractedResult && (
-        <div className="px-4 pb-2 flex flex-wrap gap-2">
-          {quickReplies.map((reply) => (
-            <button
-              key={reply}
-              onClick={() => sendMessage(reply)}
-              className="px-3 py-1.5 rounded-full bg-primary-50 border border-primary-200 text-primary-700 text-sm hover:bg-primary-100 transition-colors"
-            >
-              {reply}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Input */}
       {!extractedResult && (
-        <div className="px-4 pb-6 pt-2 border-t border-warm-100 bg-white">
-          <div className="flex gap-2 items-center">
+        <div className="border-t border-warm-100 bg-white pb-[max(12px,env(safe-area-inset-bottom))] pt-2.5">
+          {quickReplies.length > 0 && !isStreaming && (
+            <div
+              role="group"
+              aria-label={t.survey.quickReplies}
+              className="scrollbar-hide mb-2.5 flex gap-2 overflow-x-auto px-4"
+            >
+              {quickReplies.map((reply) => (
+                <button
+                  key={reply}
+                  type="button"
+                  onClick={() => handleSend(reply)}
+                  className="h-9 shrink-0 cursor-pointer rounded-full border border-primary-200 bg-primary-50 px-3.5 text-sm font-medium text-primary-800 transition-colors hover:bg-primary-100"
+                >
+                  {reply}
+                </button>
+              ))}
+            </div>
+          )}
+          <form
+            className="flex items-center gap-2 px-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSend();
+            }}
+          >
+            <label htmlFor="survey-input" className="sr-only">
+              {t.survey.placeholder}
+            </label>
             <input
+              id="survey-input"
+              ref={inputRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              placeholder="输入您的回答…"
+              onKeyDown={(e) => {
+                // While an IME is composing (Chinese pinyin), Enter picks a candidate — don't send.
+                // keyCode 229 covers Safari, which ends composition before this keydown.
+                if (e.key === "Enter" && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault();
+              }}
+              placeholder={t.survey.placeholder}
               disabled={isStreaming}
-              className="flex-1 rounded-xl border border-warm-200 bg-warm-50 px-4 py-2.5 text-sm outline-none focus:border-primary-400 focus:bg-white transition-all disabled:opacity-60"
+              enterKeyHint="send"
+              autoComplete="off"
+              className="h-11 flex-1 rounded-full border border-warm-200 bg-warm-50 px-4 text-[15px] outline-none transition-colors placeholder:text-warm-400 focus:border-primary-500 focus:bg-white focus:ring-4 focus:ring-primary-100 disabled:opacity-60"
             />
             <button
-              onClick={handleSend}
+              type="submit"
               disabled={isStreaming || !input.trim()}
-              className={cn(
-                "flex h-10 w-10 items-center justify-center rounded-xl transition-all",
-                input.trim() && !isStreaming
-                  ? "bg-primary-500 text-white hover:bg-primary-600"
-                  : "bg-warm-200 text-warm-400"
-              )}
+              aria-label={t.survey.send}
+              className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-full bg-primary-600 text-white transition-colors hover:bg-primary-700 disabled:cursor-not-allowed disabled:bg-warm-200 disabled:text-warm-400"
             >
-              <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
-              </svg>
+              <SendHorizontal className="h-[18px] w-[18px]" aria-hidden />
             </button>
-          </div>
+          </form>
         </div>
       )}
     </div>
@@ -338,56 +378,24 @@ export default function AiSurveyPage() {
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
-const FIELD_LABELS: Record<string, string> = {
-  age: "年龄", gender: "性别", heightCm: "身高", weightKg: "体重",
-  targetWeightKg: "目标体重", activityLevel: "活动水平",
-  chronicDiseases: "慢性病史", bloodSugarMmol: "空腹血糖",
-  bloodPressureSys: "收缩压", bloodPressureDia: "舒张压",
-  allergies: "过敏食物", medicalRestrictions: "医嘱限制",
-  forbiddenIngredients: "绝对不吃", avoidIngredients: "不喜欢的食材",
-  tastePref: "口味偏好", cuisinePref: "菜系偏好",
-  dietStyle: "饮食风格", staplePreference: "主食偏好",
-  proteinPreference: "蛋白质偏好", budgetPerMeal: "每餐预算",
-  cookingAbility: "烹饪能力", cookingMethodPref: "烹饪方式偏好",
-  maxCookTimeMinutes: "做饭时间", healthGoals: "健康目标",
-  doctorNotes: "医嘱备注",
-};
+const DIFF_FIELDS = [
+  "age", "gender", "heightCm", "weightKg", "targetWeightKg", "activityLevel",
+  "chronicDiseases", "bloodSugarMmol", "bloodPressureSys", "bloodPressureDia",
+  "allergies", "medicalRestrictions", "forbiddenIngredients", "avoidIngredients",
+  "tastePref", "cuisinePref", "dietStyle", "staplePreference", "proteinPreference",
+  "budgetPerMeal", "cookingAbility", "maxCookTimeMinutes", "cookingMethodPref", "usualDiningPeople",
+  "healthGoals", "doctorNotes",
+];
 
-function formatValue(val: unknown): string {
-  if (val == null) return "未填写";
-  if (Array.isArray(val)) return val.length > 0 ? val.join("、") : "无";
-  return String(val);
-}
-
-function computeDiff(
-  existing: UserProfileData,
-  survey: SurveyResult
-): Record<string, { old: unknown; new: unknown; accepted: boolean }> {
-  const diff: Record<string, { old: unknown; new: unknown; accepted: boolean }> = {};
-
-  const fields = [
-    "age", "gender", "heightCm", "weightKg", "targetWeightKg", "activityLevel",
-    "chronicDiseases", "bloodSugarMmol", "bloodPressureSys", "bloodPressureDia",
-    "allergies", "medicalRestrictions", "forbiddenIngredients", "avoidIngredients",
-    "tastePref", "cuisinePref", "dietStyle", "staplePreference", "proteinPreference",
-    "budgetPerMeal", "cookingAbility", "maxCookTimeMinutes", "cookingMethodPref", "usualDiningPeople",
-    "healthGoals", "doctorNotes",
-  ];
-
-  for (const field of fields) {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const oldVal = (existing as any)[field];
+function computeDiff(existing: UserProfileData, survey: SurveyResult): Diff {
+  const diff: Diff = {};
+  for (const field of DIFF_FIELDS) {
+    const oldVal = (existing as unknown as Record<string, unknown>)[field];
     const newVal = (survey as Record<string, unknown>)[field];
-
     if (newVal === undefined || newVal === null) continue;
-
-    const oldStr = JSON.stringify(oldVal ?? null);
-    const newStr = JSON.stringify(newVal);
-
-    if (oldStr !== newStr) {
+    if (JSON.stringify(oldVal ?? null) !== JSON.stringify(newVal)) {
       diff[field] = { old: oldVal, new: newVal, accepted: true };
     }
   }
-
   return diff;
 }

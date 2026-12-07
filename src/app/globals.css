@@ -1,4 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&display=swap');
+/* Fonts are loaded with next/font in app/layout.tsx (self-hosted, works behind
+   the Great Firewall). The old Google Fonts @import was render-blocking. */
 
 @tailwind base;
 @tailwind components;
@@ -7,6 +8,7 @@
 @layer base {
   :root {
     --radius: 16px;
+    color-scheme: light;
   }
 
   * {
@@ -15,15 +17,43 @@
   }
 
   html {
-    font-family: 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+    font-family: theme("fontFamily.sans");
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   body {
-    background-color: #FAFAF8;
-    color: #1C1B18;
+    background-color: theme("colors.background");
+    color: theme("colors.foreground");
     min-height: 100dvh;
+  }
+
+  /* Keyboard focus: visible ring on everything interactive. Inputs override
+     this with their own ring utilities. */
+  :focus-visible {
+    outline: 2px solid theme("colors.primary.500");
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: theme("colors.primary.100");
+  }
+
+  /* Native <dialog> backdrop (ConfirmDialog) */
+  dialog::backdrop {
+    background-color: rgb(28 27 24 / 0.45);
+  }
+
+  /* Number inputs: no spinners (units are shown as suffix labels) */
+  input[type="number"]::-webkit-outer-spin-button,
+  input[type="number"]::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type="number"] {
+    -moz-appearance: textfield;
   }
 
   /* Scrollbar */
@@ -35,7 +65,7 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: #D8D5CC;
+    background: theme("colors.warm.300");
     border-radius: 9999px;
   }
 }
@@ -56,11 +86,38 @@
   .text-balance {
     text-wrap: balance;
   }
+  .text-pretty {
+    text-wrap: pretty;
+  }
   .scrollbar-hide {
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
+  }
+}
+
+/* On tablets/desktops, frame the mobile layout so it doesn't float on a blank page. */
+@media (min-width: 640px) {
+  body {
+    background-color: theme("colors.warm.200");
+  }
+  .mobile-container {
+    background-color: theme("colors.background");
+    box-shadow:
+      0 0 0 1px rgb(28 27 24 / 0.04),
+      0 30px 80px -30px rgb(28 27 24 / 0.25);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

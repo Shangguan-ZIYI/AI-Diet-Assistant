@@ -1,89 +1,181 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
+import {
+  ChartLine,
+  Droplet,
+  HeartPulse,
+  Moon,
+  Salad,
+  Scale,
+  ShieldCheck,
+  Sparkles,
+  Sun,
+  Sunrise,
+  ThumbsUp,
+  type LucideIcon,
+} from "lucide-react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { Wordmark } from "@/components/shared/Logo";
+import { LanguageToggle } from "@/components/shared/LanguageSwitcher";
+import { Button, buttonClasses } from "@/components/ui/Button";
 import { cn } from "@/lib/utils";
 
-const SLIDES = [
+interface Illustration {
+  icon: LucideIcon;
+  plate: string;
+  glow: string;
+  orbit: Array<{ icon: LucideIcon; className: string; position: string }>;
+}
+
+// Each slide's hero is a "plate" with the feature icon and three small
+// satellites — built from shapes + icons rather than emoji.
+const ILLUSTRATIONS: Illustration[] = [
   {
-    icon: "🥗",
-    title: "个性化三餐推荐",
-    description: "基于您的身体数据、健康目标和口味偏好，每天生成专属的饮食计划",
+    icon: Salad,
+    plate: "text-primary-700",
+    glow: "bg-primary-100",
+    orbit: [
+      { icon: Sunrise, className: "bg-amber-100 text-amber-700", position: "left-2 top-6" },
+      { icon: Sun, className: "bg-primary-100 text-primary-700", position: "right-0 top-16" },
+      { icon: Moon, className: "bg-indigo-100 text-indigo-700", position: "bottom-4 left-10" },
+    ],
   },
   {
-    icon: "🤖",
-    title: "AI 智能分析",
-    description: "智能识别您的饮食需求，确保推荐安全可执行，并随反馈持续优化",
+    icon: Sparkles,
+    plate: "text-primary-700",
+    glow: "bg-amber-100",
+    orbit: [
+      { icon: ShieldCheck, className: "bg-primary-100 text-primary-700", position: "left-0 top-14" },
+      { icon: ThumbsUp, className: "bg-rose-100 text-rose-700", position: "right-3 top-4" },
+      { icon: Salad, className: "bg-amber-100 text-amber-700", position: "bottom-3 right-8" },
+    ],
   },
   {
-    icon: "📊",
-    title: "健康数据追踪",
-    description: "记录体重、血糖等关键指标，直观看到饮食调整带来的改变",
+    icon: ChartLine,
+    plate: "text-primary-700",
+    glow: "bg-indigo-100",
+    orbit: [
+      { icon: Scale, className: "bg-amber-100 text-amber-700", position: "left-3 top-5" },
+      { icon: Droplet, className: "bg-sky-100 text-sky-700", position: "right-0 top-20" },
+      { icon: HeartPulse, className: "bg-rose-100 text-rose-700", position: "bottom-3 left-8" },
+    ],
   },
 ];
 
+function Hero({ illustration }: { illustration: Illustration }) {
+  const Icon = illustration.icon;
+  return (
+    <div className="relative mx-auto h-56 w-56" aria-hidden>
+      <div className={cn("absolute inset-6 rounded-full blur-2xl", illustration.glow)} />
+      <div className="absolute inset-8 rounded-full border border-warm-200 bg-white shadow-float" />
+      <div className="absolute inset-14 rounded-full bg-warm-50" />
+      <div className={cn("absolute inset-0 flex items-center justify-center", illustration.plate)}>
+        <Icon className="h-16 w-16" strokeWidth={1.6} />
+      </div>
+      {illustration.orbit.map(({ icon: OrbitIcon, className, position }, i) => (
+        <span
+          key={i}
+          className={cn(
+            "absolute flex h-11 w-11 items-center justify-center rounded-2xl shadow-card ring-4 ring-white",
+            className,
+            position
+          )}
+        >
+          <OrbitIcon className="h-5 w-5" strokeWidth={2.2} />
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export default function WelcomePage() {
+  const { t, fmt } = useI18n();
+  const slides = t.welcome.slides;
   const [current, setCurrent] = useState(0);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+
+  const goTo = useCallback((index: number) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollTo({ left: index * el.clientWidth, behavior: "smooth" });
+  }, []);
+
+  function onScroll() {
+    const el = scrollerRef.current;
+    if (!el || el.clientWidth === 0) return;
+    setCurrent(Math.min(slides.length - 1, Math.round(el.scrollLeft / el.clientWidth)));
+  }
+
+  const isLast = current === slides.length - 1;
 
   return (
-    <div className="flex flex-1 flex-col px-6 pt-12 pb-8">
-      {/* Logo */}
-      <div className="flex items-center gap-2 mb-12">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary-500">
-          <svg className="h-5 w-5 text-white" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M12 6.042A8.967 8.967 0 006 3.75c-1.052 0-2.062.18-3 .512v14.25A8.987 8.987 0 016 18c2.305 0 4.408.867 6 2.292m0-14.25a8.966 8.966 0 016-2.292c1.052 0 2.062.18 3 .512v14.25A8.987 8.987 0 0018 18a8.967 8.967 0 00-6 2.292m0-14.25v14.25" />
-          </svg>
-        </div>
-        <span className="font-bold text-warm-900">健康饮食助理</span>
+    <div className="flex min-h-dvh flex-col pb-[max(32px,env(safe-area-inset-bottom))] pt-[max(20px,env(safe-area-inset-top))]">
+      <div className="flex items-center justify-between px-6">
+        <Wordmark name={t.common.appName} />
+        <LanguageToggle />
       </div>
 
-      {/* Slide */}
-      <div className="flex-1 flex flex-col items-center justify-center text-center animate-fade-in">
-        <div className="text-7xl mb-8">{SLIDES[current].icon}</div>
-        <h2 className="text-2xl font-bold text-warm-900 mb-3 text-balance">
-          {SLIDES[current].title}
-        </h2>
-        <p className="text-base text-warm-500 leading-relaxed max-w-xs text-balance">
-          {SLIDES[current].description}
-        </p>
-      </div>
-
-      {/* Dots */}
-      <div className="flex justify-center gap-2 mb-8">
-        {SLIDES.map((_, i) => (
-          <button
+      {/* Swipeable slides (scroll-snap); the dots and button drive the same scroller */}
+      <div
+        ref={scrollerRef}
+        onScroll={onScroll}
+        className="scrollbar-hide flex flex-1 snap-x snap-mandatory overflow-x-auto"
+        aria-roledescription="carousel"
+      >
+        {slides.map((slide, i) => (
+          <section
             key={i}
-            onClick={() => setCurrent(i)}
-            className={cn(
-              "h-2 rounded-full transition-all",
-              i === current ? "w-6 bg-primary-500" : "w-2 bg-warm-200"
-            )}
-          />
+            aria-roledescription="slide"
+            aria-label={fmt(t.welcome.slideLabel, { n: i + 1, total: slides.length })}
+            aria-hidden={i !== current}
+            className="flex w-full shrink-0 snap-center flex-col items-center justify-center px-8 text-center"
+          >
+            <Hero illustration={ILLUSTRATIONS[i] ?? ILLUSTRATIONS[0]} />
+            <h2 className="mt-10 text-[26px] font-bold leading-tight tracking-tight text-warm-900 text-balance">
+              {slide.title}
+            </h2>
+            <p className="mt-3 max-w-xs text-[15px] leading-relaxed text-warm-600 text-balance">{slide.description}</p>
+          </section>
         ))}
       </div>
 
-      {/* Actions */}
-      <div className="space-y-3">
-        {current < SLIDES.length - 1 ? (
-          <button
-            onClick={() => setCurrent((c) => c + 1)}
-            className="w-full py-3.5 rounded-xl bg-primary-500 text-white font-semibold hover:bg-primary-600 active:scale-[0.98] transition-all shadow-sm shadow-primary-200"
-          >
-            下一步
-          </button>
-        ) : (
-          <Link
-            href="/register"
-            className="block w-full py-3.5 rounded-xl bg-primary-500 text-white font-semibold text-center hover:bg-primary-600 active:scale-[0.98] transition-all shadow-sm shadow-primary-200"
-          >
-            开始使用
-          </Link>
-        )}
-        <div className="text-center text-sm text-warm-400">
-          已有账号？{" "}
-          <Link href="/login" className="text-primary-600 font-medium hover:underline">
-            直接登录
-          </Link>
+      <div className="px-6">
+        <div className="mb-8 flex justify-center gap-1">
+          {slides.map((_, i) => (
+            <button
+              key={i}
+              type="button"
+              onClick={() => goTo(i)}
+              aria-label={fmt(t.welcome.slideLabel, { n: i + 1, total: slides.length })}
+              aria-current={i === current ? "step" : undefined}
+              className="flex h-6 cursor-pointer items-center px-1"
+            >
+              <span
+                className={cn(
+                  "block h-2 rounded-full transition-all duration-300",
+                  i === current ? "w-6 bg-primary-600" : "w-2 bg-warm-300"
+                )}
+              />
+            </button>
+          ))}
+        </div>
+
+        <div className="space-y-4">
+          {isLast ? (
+            <Link href="/register" className={buttonClasses()}>
+              {t.welcome.start}
+            </Link>
+          ) : (
+            <Button onClick={() => goTo(current + 1)}>{t.welcome.next}</Button>
+          )}
+          <p className="text-center text-sm text-warm-600">
+            {t.welcome.haveAccount}{" "}
+            <Link href="/login" className="font-semibold text-primary-700 underline-offset-4 hover:underline">
+              {t.welcome.login}
+            </Link>
+          </p>
         </div>
       </div>
     </div>

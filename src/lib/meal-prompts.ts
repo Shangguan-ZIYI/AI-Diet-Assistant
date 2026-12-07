@@ -1,9 +1,12 @@
-import {
-  UserHealthContext,
-  buildSafetyConstraints,
-  calculateTDEE,
-} from "@/lib/safety";
+import { UserHealthContext, buildSafetyConstraints, calculateTDEE } from "@/lib/safety";
+import { SLOT_CALORIE_RATIOS } from "@/lib/nutrition";
 import { getCurrentSeason } from "@/lib/utils";
+import type { Locale } from "@/i18n/config";
+
+// The rules are written in Chinese for both UI languages — they are tuned for
+// realistic Chinese home cooking. Only the *output* language switches: for English
+// users we add a language directive and an English example, so dish names,
+// ingredients, steps and reasons come back in natural English.
 
 export interface DietPreferences {
   tastePref: string[];
@@ -23,6 +26,8 @@ export interface MealGenerationContext {
   health: UserHealthContext;
   diet: DietPreferences;
   date: string;
+  /** UI language — decides the language of every user-facing text field */
+  locale: Locale;
 }
 
 /** Summary of an already-generated meal, passed to subsequent slots for dedup */
@@ -34,16 +39,12 @@ export interface GeneratedMealSummary {
   mainTaste: string;
 }
 
+export type MealSlot = "breakfast" | "lunch" | "dinner";
+
 const slotLabels: Record<string, string> = {
   breakfast: "早餐",
   lunch: "午餐",
   dinner: "晚餐",
-};
-
-const slotRatios: Record<string, number> = {
-  breakfast: 0.25,
-  lunch: 0.40,
-  dinner: 0.35,
 };
 
 // ─── Meal structure rules by dining people ──────────────────────────────────
@@ -80,6 +81,7 @@ function getDietStyleLabel(style?: string): string {
     case "high_protein": return "高蛋白饮食";
     case "vegetarian": return "素食";
     case "vegan": return "纯素";
+    case "mediterranean": return "地中海饮食";
     default: return style || "均衡饮食";
   }
 }
@@ -109,6 +111,7 @@ function buildCoreRules(): string {
 - 偏好蒸煮 → 不要总给油炒、煎炸
 - 偏好米饭 → 午晚餐以饭菜搭配为主
 - 偏好面食 → 可推荐汤面、拌面、焖面、饺子等
+（用户偏好可能是中文或英文，按含义对应即可）
 `.trim();
 }
 
@@ -118,7 +121,7 @@ function buildUserSection(ctx: MealGenerationContext, slot: string): string {
   const targets = calculateTDEE(ctx.health);
   const safetyConstraints = buildSafetyConstraints(ctx.health);
   const season = getCurrentSeason();
-  const ratio = slotRatios[slot] ?? 0.35;
+  const ratio = SLOT_CALORIE_RATIOS[slot] ?? 0.35;
   const targetCalories = Math.round(targets.dailyCalories * ratio);
 
   const d = ctx.diet;
@@ -174,15 +177,23 @@ function buildDedupConstraints(previousMeals: GeneratedMealSummary[]): string {
   return lines.join("\n");
 }
 
-// ─── Output format template ─────────────────────────────────────────────────
+// ─── Output language + format ───────────────────────────────────────────────
 
-const OUTPUT_FORMAT = `
+const FIELD_NOTES = `
+【字段说明】
+- cookTimeMinutes：整顿饭从备菜到上桌的总耗时（整数，分钟）
+- difficulty：只能是 easy / medium / hard 三个英文代码之一
+- alternatives[].calories：备选方案的大致总热量（整数，kcal）`;
+
+const OUTPUT_FORMAT_ZH = `
 【输出格式 - 严格输出 JSON，不要 markdown 代码块，不要额外文字】
 {
   "mealTitle": "整顿饭名称，如：番茄牛腩配米饭和蒜蓉西兰花",
   "mealType": "中式家常午餐",
   "servings": 2,
   "mealStructure": "一荤一素一主食",
+  "cookTimeMinutes": 45,
+  "difficulty": "medium",
   "recommendReason": "50字以内，说明为什么这顿饭适合用户，引用具体偏好",
   "mainProtein": "牛肉",
   "mainCookMethod": "炖",
@@ -216,17 +227,91 @@ const OUTPUT_FORMAT = `
     {
       "mealTitle": "备选整顿饭名称",
       "mealStructure": "一菜一汤一主食",
+      "calories": 600,
       "reason": "为什么也适合",
       "difference": "和主推荐相比的主要差异，如换了蛋白/做法/味型"
     }
   ]
-}`;
+}
+${FIELD_NOTES}`;
+
+const OUTPUT_FORMAT_EN = `
+【输出格式 - 严格输出 JSON，不要 markdown 代码块，不要额外文字。示例中的英文写法就是期望的输出语言】
+{
+  "mealTitle": "Tomato Braised Beef Brisket with Rice and Garlic Broccoli",
+  "mealType": "Chinese home-style lunch",
+  "servings": 2,
+  "mealStructure": "1 meat dish + 1 vegetable dish + staple",
+  "cookTimeMinutes": 45,
+  "difficulty": "medium",
+  "recommendReason": "Under 30 words: why this meal suits the user, citing their specific preferences",
+  "mainProtein": "beef",
+  "mainCookMethod": "braise",
+  "mainTaste": "savory",
+  "dishes": [
+    {
+      "dishName": "Tomato Braised Beef Brisket",
+      "role": "Main",
+      "cookMethod": "braise",
+      "ingredients": [{"name":"beef brisket","amount":"300","unit":"g"},{"name":"tomato","amount":"2","unit":"pcs"}],
+      "steps": [{"step":1,"description":"Cut the brisket into chunks and blanch."},{"step":2,"description":"Stir-fry the tomatoes until they release their juice."}]
+    },
+    {
+      "dishName": "Garlic Broccoli",
+      "role": "Side",
+      "cookMethod": "stir-fry",
+      "ingredients": [{"name":"broccoli","amount":"200","unit":"g"}],
+      "steps": [{"step":1,"description":"Blanch the broccoli, then stir-fry it with minced garlic."}]
+    },
+    {
+      "dishName": "Steamed Rice",
+      "role": "Staple",
+      "cookMethod": "boil",
+      "ingredients": [{"name":"rice","amount":"150","unit":"g"}],
+      "steps": [{"step":1,"description":"Rinse the rice and cook it in a rice cooker."}]
+    }
+  ],
+  "nutrition": {"calories":650,"proteinG":35,"carbsG":70,"fatG":18,"fiberG":6},
+  "tasteTags": ["savory","umami"],
+  "alternatives": [
+    {
+      "mealTitle": "Alternative full-meal name",
+      "mealStructure": "1 dish + soup + staple",
+      "calories": 600,
+      "reason": "Why it also fits",
+      "difference": "Main difference from the top pick, e.g. a different protein, cooking method or flavor"
+    }
+  ]
+}
+${FIELD_NOTES}`;
+
+const LANGUAGE_DIRECTIVE_EN = `
+【输出语言 - 必须遵守】
+用户使用英文界面。JSON 中所有面向用户展示的文本字段（mealTitle、mealType、mealStructure、recommendReason、mainProtein、mainCookMethod、mainTaste、dishes 中的 dishName / role / cookMethod / ingredients.name / ingredients.unit / steps.description、tasteTags、alternatives 中的 mealTitle / mealStructure / reason / difference）都必须使用自然、地道的英文：
+- 菜名使用常见的英文译名（如 "Tomato Braised Beef Brisket"、"Garlic Stir-fried Broccoli"、"Mapo Tofu"），不要用拼音，不要附带中文
+- role 使用 Main / Side / Soup / Staple
+- 单位使用 g、ml、pcs、tbsp、tsp、cup 等英文单位
+- recommendReason 控制在 30 个英文单词以内
+- JSON 字段名和 difficulty 代码保持不变
+- 以上所有核心原则（中国家常餐感、安全约束、偏好对应）依然全部适用`.trim();
+
+function outputFormat(locale: Locale): string {
+  return locale === "en" ? OUTPUT_FORMAT_EN : OUTPUT_FORMAT_ZH;
+}
+
+function languageDirective(locale: Locale): string {
+  return locale === "en" ? LANGUAGE_DIRECTIVE_EN : "";
+}
+
+function languageSuffix(locale: Locale): string {
+  return locale === "en" ? "所有文本字段用英文输出。" : "";
+}
 
 // ─── Main prompt builder: single meal with dedup context ────────────────────
 
 export function buildSingleMealPrompt(
   ctx: MealGenerationContext,
-  slot: "breakfast" | "lunch" | "dinner",
+  slot: MealSlot,
   previousMeals: GeneratedMealSummary[] = []
 ): { system: string; user: string } {
   const system = `
@@ -245,10 +330,12 @@ ${buildDedupConstraints(previousMeals)}
 - 备选必须和主推荐在主蛋白、做法、或味型上有明显差异
 - 备选也要符合用户偏好和安全约束
 
-${OUTPUT_FORMAT}
+${languageDirective(ctx.locale)}
+
+${outputFormat(ctx.locale)}
 `.trim();
 
-  const user = `请为用户推荐一顿${slotLabels[slot]}。要求：像真实中国家常饭，符合用户口味和烹饪方式偏好，${ctx.diet.usualDiningPeople}人份，不要和今天已有的餐重复。`;
+  const user = `请为用户推荐一顿${slotLabels[slot]}。要求：像真实中国家常饭，符合用户口味和烹饪方式偏好，${ctx.diet.usualDiningPeople}人份，不要和今天已有的餐重复。${languageSuffix(ctx.locale)}`;
 
   return { system, user };
 }
@@ -257,7 +344,7 @@ ${OUTPUT_FORMAT}
 
 export function buildSwapMealPrompt(
   ctx: MealGenerationContext,
-  slot: "breakfast" | "lunch" | "dinner",
+  slot: MealSlot,
   currentDishName: string,
   feedbackReason?: string
 ): { system: string; user: string } {
@@ -275,10 +362,47 @@ ${buildUserSection(ctx, slot)}
 - 新推荐必须和当前菜品明显不同（不同蛋白、不同做法或不同味型）
 - 仍要符合用户偏好和安全约束
 
-${OUTPUT_FORMAT}
+${languageDirective(ctx.locale)}
+
+${outputFormat(ctx.locale)}
 `.trim();
 
-  const user = `请重新推荐一顿${slotLabels[slot]}，替换掉"${currentDishName}"。要求明显不同，${ctx.diet.usualDiningPeople}人份。`;
+  const user = `请重新推荐一顿${slotLabels[slot]}，替换掉"${currentDishName}"。要求明显不同，${ctx.diet.usualDiningPeople}人份。${languageSuffix(ctx.locale)}`;
+
+  return { system, user };
+}
+
+// ─── Expand an alternative into a full recipe (user picked it from the list) ─
+
+export function buildExpandAlternativePrompt(
+  ctx: MealGenerationContext,
+  slot: MealSlot,
+  alternative: { mealTitle: string; mealStructure?: string; reason?: string }
+): { system: string; user: string } {
+  const system = `
+你是一位熟悉中国家庭饮食习惯的健康饮食规划师。
+用户从备选方案中选择了下面这顿${slotLabels[slot]}，请为它生成完整的做法和营养信息。
+
+${buildCoreRules()}
+
+${buildUserSection(ctx, slot)}
+
+【用户选择的方案】
+- 名称：${alternative.mealTitle}
+${alternative.mealStructure ? `- 结构：${alternative.mealStructure}` : ""}
+${alternative.reason ? `- 推荐理由：${alternative.reason}` : ""}
+
+【生成要求】
+- mealTitle 保持为「${alternative.mealTitle}」，dishes 的组成必须与这个名称一致
+- 仍要符合用户偏好和安全约束；如与安全约束冲突，做最小调整使其安全
+- alternatives 输出空数组 []
+
+${languageDirective(ctx.locale)}
+
+${outputFormat(ctx.locale)}
+`.trim();
+
+  const user = `请为「${alternative.mealTitle}」这顿${slotLabels[slot]}生成完整食谱，${ctx.diet.usualDiningPeople}人份。${languageSuffix(ctx.locale)}`;
 
   return { system, user };
 }

@@ -1,270 +1,268 @@
 "use client";
 
-import { useRef, useState, useCallback } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { mutate } from "swr";
-import { cn, getMealSlotLabel, todayString } from "@/lib/utils";
+import { ChefHat, ChevronRight, Clock, Flame, History, LoaderCircle, Repeat2 } from "lucide-react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { useMealSwap } from "@/hooks/useMealSwap";
+import { SlotBadge, slotTheme } from "@/components/shared/SlotTheme";
+import { splitMealTitle } from "@/lib/meal-display";
+import { cn } from "@/lib/utils";
 import type { MealItemData, AlternativeMeal } from "@/types/meal";
 
 interface MealSlotCardProps {
   slot: string;
   meal?: MealItemData;
   loading?: boolean;
+  /** Stagger the entrance animation */
+  index?: number;
 }
 
-const SLOT_ICONS: Record<string, string> = {
-  breakfast: "🌅",
-  lunch: "☀️",
-  dinner: "🌙",
-  snack: "🍎",
-};
+const MAX_ALTERNATIVES = 3;
 
-const SLOT_COLORS: Record<string, string> = {
-  breakfast: "from-amber-50 to-orange-50 border-amber-100",
-  lunch: "from-primary-50 to-teal-50 border-primary-100",
-  dinner: "from-indigo-50 to-purple-50 border-indigo-100",
-  snack: "from-green-50 to-emerald-50 border-green-100",
-};
-
-function DifficultyBadge({ difficulty }: { difficulty?: string | null }) {
-  if (!difficulty) return null;
+function MetaRow({ calories, minutes, difficulty }: { calories?: number; minutes?: number | null; difficulty?: string | null }) {
+  const { t, fmt } = useI18n();
+  const level = difficulty === "easy" || difficulty === "medium" || difficulty === "hard" ? difficulty : null;
+  if (!calories && !minutes && !level) return null;
   return (
-    <span className={cn(
-      "px-1.5 py-0.5 rounded-full text-[10px] font-medium",
-      difficulty === "easy" ? "bg-green-100 text-green-700" :
-      difficulty === "medium" ? "bg-amber-100 text-amber-700" :
-      "bg-red-100 text-red-700"
-    )}>
-      {difficulty === "easy" ? "简单" : difficulty === "medium" ? "中等" : "较难"}
-    </span>
-  );
-}
-
-function TagList({ tags }: { tags?: string[] }) {
-  if (!tags?.length) return null;
-  return (
-    <div className="flex flex-wrap gap-1 mt-2">
-      {tags.slice(0, 4).map((tag) => (
-        <span key={tag} className="text-[10px] px-2 py-0.5 rounded-full bg-white/70 text-warm-600">
-          {tag}
+    <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-warm-600">
+      {!!calories && (
+        <span className="flex items-center gap-1 tabular-nums">
+          <Flame className="h-3.5 w-3.5 text-orange-500" aria-hidden />
+          {calories} kcal
         </span>
-      ))}
+      )}
+      {!!minutes && (
+        <span className="flex items-center gap-1">
+          <Clock className="h-3.5 w-3.5 text-warm-500" aria-hidden />
+          {fmt(t.common.minutes, { n: minutes })}
+        </span>
+      )}
+      {level && (
+        <span className="flex items-center gap-1">
+          <ChefHat className="h-3.5 w-3.5 text-warm-500" aria-hidden />
+          {t.difficulty[level]}
+        </span>
+      )}
     </div>
   );
 }
 
-/** Split "土豆牛肉配米饭和清炒菠菜" into main + sub title */
-function splitDishName(name: string): { main: string; sub: string | null } {
-  // Try splitting on common Chinese meal separators
-  const patterns = [/配(.+)$/, /搭配(.+)$/, /和(.+)$/, /\+(.+)$/];
-  for (const pat of patterns) {
-    const match = name.match(pat);
-    if (match && match.index && match.index > 2) {
-      return { main: name.slice(0, match.index).trim(), sub: match[1].trim() };
-    }
-  }
-  return { main: name, sub: null };
+function MealTitle({ title }: { title: string }) {
+  const { main, rest } = splitMealTitle(title);
+  return (
+    <>
+      <h3 className="text-[17px] font-semibold leading-snug text-warm-900 text-pretty">{main}</h3>
+      {rest && <p className="mt-0.5 line-clamp-1 text-sm text-warm-600">{rest}</p>}
+    </>
+  );
 }
 
-export function MealSlotCard({ slot, meal, loading }: MealSlotCardProps) {
+export function MealSlotCard({ slot, meal, loading, index = 0 }: MealSlotCardProps) {
+  const { t, fmt } = useI18n();
   const scrollRef = useRef<HTMLDivElement>(null);
   const [activeIdx, setActiveIdx] = useState(0);
-  const [swapping, setSwapping] = useState(false);
+  const { swapToAlternative, swappingIndex, isSwapping, error, clearError } = useMealSwap(meal?.id);
 
-  const alternatives = meal?.alternatives?.slice(0, 3) ?? [];
+  const alternatives = meal?.alternatives?.slice(0, MAX_ALTERNATIVES) ?? [];
   const totalSlides = 1 + alternatives.length;
+  const slotLabel = t.slots[slot as keyof typeof t.slots] ?? slot;
+
+  const slideOffset = useCallback((i: number) => {
+    const el = scrollRef.current;
+    const slides = el ? (Array.from(el.children) as HTMLElement[]) : [];
+    if (!el || !slides[i]) return 0;
+    return slides[i].offsetLeft - (slides[0]?.offsetLeft ?? 0);
+  }, []);
 
   const handleScroll = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const idx = Math.round(el.scrollLeft / el.clientWidth);
-    setActiveIdx(Math.min(idx, totalSlides - 1));
-  }, [totalSlides]);
-
-  const scrollTo = useCallback((idx: number) => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollTo({ left: idx * el.clientWidth, behavior: "smooth" });
-  }, []);
-
-  async function handleSwapAlternative(altIndex: number) {
-    if (!meal || swapping) return;
-    setSwapping(true);
-    try {
-      const res = await fetch(`/api/meals/${meal.id}/swap-alternative`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ alternativeIndex: altIndex }),
-      });
-      const json = await res.json();
-      if (json.success) {
-        // Revalidate the meal plan to update all cards
-        mutate(`/api/meals?date=${todayString()}`);
-        // Scroll back to main dish
-        scrollTo(0);
+    let best = 0;
+    let bestDistance = Infinity;
+    for (let i = 0; i < el.children.length; i++) {
+      const distance = Math.abs(slideOffset(i) - el.scrollLeft);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = i;
       }
-    } catch (err) {
-      console.error("Swap alternative error:", err);
-    } finally {
-      setSwapping(false);
     }
+    setActiveIdx(best);
+  }, [slideOffset]);
+
+  const scrollTo = useCallback(
+    (i: number) => scrollRef.current?.scrollTo({ left: slideOffset(i), behavior: "smooth" }),
+    [slideOffset]
+  );
+
+  // A different main meal (after a swap or a new plan) → back to the first card
+  const mealSignature = meal ? `${meal.id}:${meal.dishName}` : "";
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ left: 0 });
+    setActiveIdx(0);
+  }, [mealSignature]);
+
+  async function handleSwap(i: number) {
+    clearError();
+    await swapToAlternative(i);
   }
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-warm-100 bg-white p-4 animate-pulse">
-        <div className="flex items-center gap-3 mb-2">
-          <div className="h-8 w-8 rounded-full bg-warm-100" />
-          <div className="h-4 w-16 rounded bg-warm-100" />
+      <div className="rounded-3xl border border-warm-200/70 bg-white p-4" aria-hidden>
+        <div className="flex animate-pulse items-center gap-2.5">
+          <div className="h-9 w-9 rounded-full bg-warm-100" />
+          <div className="h-3.5 w-14 rounded-full bg-warm-100" />
         </div>
-        <div className="h-5 w-32 rounded bg-warm-100 mb-1" />
-        <div className="h-3 w-20 rounded bg-warm-100" />
+        <div className="mt-3.5 h-5 w-2/3 animate-pulse rounded-full bg-warm-100" />
+        <div className="mt-2 h-3.5 w-1/2 animate-pulse rounded-full bg-warm-100" />
+        <div className="mt-3.5 flex gap-3">
+          <div className="h-3 w-16 animate-pulse rounded-full bg-warm-100" />
+          <div className="h-3 w-12 animate-pulse rounded-full bg-warm-100" />
+        </div>
       </div>
     );
   }
 
   if (!meal) {
     return (
-      <div className="rounded-2xl border border-dashed border-warm-200 bg-warm-50 p-4">
-        <div className="flex items-center gap-2 mb-1">
-          <span className="text-lg">{SLOT_ICONS[slot] ?? "🍽️"}</span>
-          <span className="text-sm font-medium text-warm-500">{getMealSlotLabel(slot)}</span>
+      <div className="flex items-center gap-3 rounded-3xl border border-dashed border-warm-300 bg-warm-50 p-4">
+        <SlotBadge slot={slot} />
+        <div>
+          <p className="text-sm font-semibold text-warm-700">{slotLabel}</p>
+          <p className="text-xs text-warm-500">{t.mealCard.empty}</p>
         </div>
-        <p className="text-xs text-warm-400">暂无推荐，点击生成</p>
       </div>
     );
   }
 
-  const cardClass = cn(
-    "rounded-2xl border bg-gradient-to-br",
-    SLOT_COLORS[slot] ?? "from-warm-50 to-warm-100 border-warm-200"
-  );
+  const theme = slotTheme(slot);
+  const cardClass = cn("h-full rounded-3xl border bg-gradient-to-br p-4 shadow-card", theme.card);
+  const hasAlternatives = alternatives.length > 0;
 
   return (
-    <div>
+    <div className="animate-slide-up" style={{ animationDelay: `${index * 70}ms` }}>
       <div
         ref={scrollRef}
         onScroll={handleScroll}
-        className="flex overflow-x-auto snap-x snap-mandatory scrollbar-hide gap-3"
+        className={cn(
+          "scrollbar-hide relative flex snap-x snap-mandatory gap-3 overflow-x-auto",
+          // bleed to the screen edge so the next card can peek in
+          hasAlternatives && "-mx-4 scroll-px-4 px-4"
+        )}
       >
-        {/* Main dish card — links to detail page */}
+        {/* Main meal → detail page */}
         <Link
           href={`/meal/${meal.id}`}
-          className="snap-start flex-shrink-0 block"
-          style={{ width: "100%" }}
+          className={cn("block shrink-0 snap-start transition-transform active:scale-[0.99]", hasAlternatives ? "w-[86%]" : "w-full")}
         >
-          <div className={cn(cardClass, "p-4 transition-transform active:scale-[0.98]")}>
-            <div className="flex items-center justify-between mb-2">
-              <div className="flex items-center gap-2">
-                <span className="text-lg">{SLOT_ICONS[slot] ?? "🍽️"}</span>
-                <span className="text-xs font-medium text-warm-500">{getMealSlotLabel(slot)}</span>
-                {alternatives.length > 0 && (
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-primary-100 text-primary-600 font-medium">推荐</span>
+          <article className={cardClass}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <SlotBadge slot={slot} />
+                <span className="text-sm font-semibold text-warm-700">{slotLabel}</span>
+                {hasAlternatives && (
+                  <span className="rounded-full bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-primary-700">
+                    {t.mealCard.recommended}
+                  </span>
                 )}
               </div>
-              <svg className="h-3 w-3 text-warm-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-              </svg>
+              <ChevronRight className="h-5 w-5 text-warm-400" aria-hidden />
             </div>
-
-            {(() => {
-              const { main, sub } = splitDishName(meal.dishName);
-              return (
-                <>
-                  <h3 className="text-base font-semibold text-warm-900 mb-0.5">{main}</h3>
-                  {sub && <p className="text-xs text-warm-500 mb-1">配{sub}</p>}
-                </>
-              );
-            })()}
-
-            <div className="flex items-center gap-3 text-xs text-warm-500">
-              {meal.nutrition?.calories && (
-                <span className="flex items-center gap-1">
-                  <span className="text-[10px]">🔥</span>
-                  {meal.nutrition.calories} kcal
-                </span>
-              )}
-              {meal.cookTimeMinutes && (
-                <span className="flex items-center gap-1">
-                  <span className="text-[10px]">⏱</span>
-                  {meal.cookTimeMinutes} 分钟
-                </span>
-              )}
-              <DifficultyBadge difficulty={meal.difficulty} />
+            <div className="mt-3">
+              <MealTitle title={meal.dishName} />
             </div>
-
-            <TagList tags={meal.tags} />
-          </div>
+            <MetaRow calories={meal.nutrition?.calories} minutes={meal.cookTimeMinutes} difficulty={meal.difficulty} />
+            {meal.tags?.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {meal.tags.slice(0, 3).map((tag) => (
+                  <span key={tag} className="rounded-full bg-white/75 px-2.5 py-0.5 text-[11px] font-medium text-warm-700">
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+          </article>
         </Link>
 
-        {/* Alternative cards — click to swap (promote to main dish) */}
-        {alternatives.map((alt: AlternativeMeal, i: number) => (
-          <button
-            key={i}
-            onClick={() => handleSwapAlternative(i)}
-            disabled={swapping}
-            className="snap-start flex-shrink-0 block text-left"
-            style={{ width: "100%" }}
-          >
-            <div className={cn(cardClass, "p-4 transition-transform active:scale-[0.98]", swapping && "opacity-60")}>
-              <div className="flex items-center justify-between mb-2">
+        {/* Alternatives → tap to make it the main meal */}
+        {alternatives.map((alt: AlternativeMeal, i: number) => {
+          const swappingThis = swappingIndex === i;
+          return (
+            <button
+              key={`${alt.mealTitle}-${i}`}
+              type="button"
+              onClick={() => handleSwap(i)}
+              disabled={isSwapping}
+              aria-busy={swappingThis || undefined}
+              className="block w-[86%] shrink-0 cursor-pointer snap-start text-left disabled:cursor-wait"
+            >
+              <article className={cn(cardClass, "flex flex-col bg-none bg-white", isSwapping && !swappingThis && "opacity-60")}>
                 <div className="flex items-center gap-2">
-                  <span className="text-lg">{SLOT_ICONS[slot] ?? "🍽️"}</span>
-                  <span className="text-xs font-medium text-warm-500">{getMealSlotLabel(slot)}</span>
-                  <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-warm-100 text-warm-500 font-medium">备选 {i + 1}</span>
+                  <span className="flex items-center gap-1 rounded-full bg-warm-100 px-2 py-0.5 text-[11px] font-semibold text-warm-700">
+                    {alt.previous && <History className="h-3 w-3" aria-hidden />}
+                    {alt.previous ? t.mealCard.previous : fmt(t.mealCard.option, { n: i + 1 })}
+                  </span>
+                  <span className="text-xs text-warm-500">{slotLabel}</span>
                 </div>
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-primary-100 text-primary-600 font-medium">
-                  {swapping ? "切换中…" : "点击切换"}
-                </span>
-              </div>
-
-              {(() => {
-                const { main, sub } = splitDishName(alt.mealTitle ?? alt.dishName ?? "备选方案");
-                return (
-                  <>
-                    <h3 className="text-base font-semibold text-warm-900 mb-0.5">{main}</h3>
-                    {sub && <p className="text-xs text-warm-500 mb-1">配{sub}</p>}
-                  </>
-                );
-              })()}
-
-              <div className="flex items-center gap-3 text-xs text-warm-500">
-                {alt.nutrition?.calories && (
-                  <span className="flex items-center gap-1">
-                    <span className="text-[10px]">🔥</span>
-                    {alt.nutrition.calories} kcal
-                  </span>
+                <div className="mt-3">
+                  <MealTitle title={alt.mealTitle ?? alt.dishName ?? ""} />
+                </div>
+                {(alt.difference || alt.reason) && (
+                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-warm-600">{alt.difference || alt.reason}</p>
                 )}
-                {alt.cookTimeMinutes && (
-                  <span className="flex items-center gap-1">
-                    <span className="text-[10px]">⏱</span>
-                    {alt.cookTimeMinutes} 分钟
+                <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+                  <span className="text-xs tabular-nums text-warm-500">
+                    {alt.nutrition?.calories ? `${alt.nutrition.calories} kcal` : ""}
                   </span>
-                )}
-                <DifficultyBadge difficulty={alt.difficulty} />
-              </div>
-
-              <TagList tags={alt.tags} />
-            </div>
-          </button>
-        ))}
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold",
+                      swappingThis ? "bg-primary-600 text-white" : "bg-primary-50 text-primary-700"
+                    )}
+                  >
+                    {swappingThis ? (
+                      <LoaderCircle className="h-3.5 w-3.5 animate-spin" aria-hidden />
+                    ) : (
+                      <Repeat2 className="h-3.5 w-3.5" aria-hidden />
+                    )}
+                    {swappingThis ? t.mealCard.switching : t.mealCard.tapToSwitch}
+                  </span>
+                </div>
+              </article>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Dot indicators */}
-      {totalSlides > 1 && (
-        <div className="flex items-center justify-center gap-1.5 mt-2">
-          {Array.from({ length: totalSlides }).map((_, i) => (
-            <button
-              key={i}
-              onClick={() => scrollTo(i)}
-              className={cn(
-                "rounded-full transition-all",
-                i === activeIdx
-                  ? "w-4 h-1.5 bg-primary-500"
-                  : "w-1.5 h-1.5 bg-warm-300"
-              )}
-            />
-          ))}
+      {error && (
+        <p role="alert" className="mt-2 text-center text-xs font-medium text-red-600">
+          {error}
+        </p>
+      )}
+
+      {hasAlternatives && (
+        <div className="mt-2.5 flex items-center justify-center gap-2">
+          <div className="flex items-center">
+            {Array.from({ length: totalSlides }).map((_, i) => (
+              <button
+                key={i}
+                type="button"
+                onClick={() => scrollTo(i)}
+                aria-label={fmt(t.mealCard.slideLabel, { slot: slotLabel, n: i + 1 })}
+                aria-current={i === activeIdx || undefined}
+                className="flex h-6 cursor-pointer items-center px-[3px]"
+              >
+                <span
+                  className={cn(
+                    "block h-1.5 rounded-full transition-all duration-300",
+                    i === activeIdx ? "w-4 bg-primary-600" : "w-1.5 bg-warm-300"
+                  )}
+                />
+              </button>
+            ))}
+          </div>
+          {activeIdx === 0 && <span className="text-[11px] text-warm-500">{t.mealCard.swipeHint}</span>}
         </div>
       )}
     </div>

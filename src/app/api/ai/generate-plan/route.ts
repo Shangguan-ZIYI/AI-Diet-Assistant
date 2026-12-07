@@ -1,224 +1,101 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { generateJSON } from "@/lib/claude";
+import { apiError, getRouteContext } from "@/lib/api";
 import {
   buildSingleMealPrompt,
-  MealGenerationContext,
-  GeneratedMealSummary,
+  type GeneratedMealSummary,
+  type MealGenerationContext,
+  type MealSlot,
 } from "@/lib/meal-prompts";
-import { checkAllergenInText } from "@/lib/safety";
-import { parseJSON, serializeJSON, todayString } from "@/lib/utils";
+import { formatMealPlan, stripForbiddenIngredients, toMealItemFields, type GeneratedMeal } from "@/lib/meals";
+import { format } from "@/i18n/config";
+import { todayString } from "@/lib/utils";
 import { getUserProfile } from "@/lib/user-profile";
-import type { MealItemData } from "@/types/meal";
 
-/** Shape returned by AI for the new "whole meal" structure */
-interface GeneratedMeal {
-  mealTitle: string;
-  mealType?: string;
-  servings?: number;
-  mealStructure?: string;
-  recommendReason: string;
-  mainProtein?: string;
-  mainCookMethod?: string;
-  mainTaste?: string;
-  dishes?: Array<{
-    dishName: string;
-    role: string;
-    cookMethod?: string;
-    ingredients: Array<{ name: string; amount: string; unit: string }>;
-    steps: Array<{ step: number; description: string }>;
-  }>;
-  nutrition: {
-    calories: number;
-    proteinG: number;
-    carbsG: number;
-    fatG: number;
-    fiberG?: number;
-  };
-  tasteTags?: string[];
-  alternatives?: Array<{
-    mealTitle: string;
-    mealStructure?: string;
-    reason: string;
-    difference?: string;
-  }>;
-  // Legacy compat: AI might still output these
-  dishName?: string;
-  difficulty?: string;
-  cookTimeMinutes?: number;
-  ingredients?: Array<{ name: string; amount: string; unit: string }>;
-  cookingSteps?: Array<{ step: number; description: string }>;
-  tags?: string[];
-}
+const SLOTS: MealSlot[] = ["breakfast", "lunch", "dinner"];
 
 export async function POST(req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
-    return NextResponse.json(
-      { success: false, error: { code: "UNAUTHORIZED", message: "请先登录" } },
-      { status: 401 }
-    );
-  }
+  const { userId, locale, t, unauthorized } = await getRouteContext();
+  if (!userId) return unauthorized();
 
   const body = await req.json().catch(() => ({}));
-  const date = body.date ?? todayString();
+  const date: string = body.date ?? todayString();
   const force = body.force === true;
 
   const existing = await prisma.mealPlan.findUnique({
-    where: { userId_date: { userId: session.user.id, date } },
+    where: { userId_date: { userId, date } },
     include: { meals: true },
   });
 
-  if (existing) {
-    if (!force) {
-      return NextResponse.json({ success: true, data: formatPlan(existing) });
-    }
-    await prisma.mealPlan.delete({ where: { id: existing.id } });
+  if (existing && !force) {
+    return NextResponse.json({ success: true, data: formatMealPlan(existing) });
   }
 
-  const userProfile = await getUserProfile(session.user.id);
+  const userProfile = await getUserProfile(userId);
   if (!userProfile) {
-    return NextResponse.json(
-      { success: false, error: { code: "NO_PROFILE", message: "请先完成健康档案" } },
-      { status: 400 }
-    );
+    return apiError("NO_PROFILE", t.api.noProfile, 400);
   }
 
   const { healthCtx, dietCtx } = userProfile;
-  const ctx: MealGenerationContext = { health: healthCtx, diet: dietCtx, date };
+  const ctx: MealGenerationContext = { health: healthCtx, diet: dietCtx, date, locale };
 
-  // Serial generation: breakfast → lunch → dinner
-  // Each step passes previous meals as dedup context
+  // Serial generation: breakfast → lunch → dinner.
+  // Each step passes the previous meals as dedup context.
   const previousMeals: GeneratedMealSummary[] = [];
-  const results: Record<string, GeneratedMeal> = {};
+  const results = {} as Record<MealSlot, GeneratedMeal>;
 
-  for (const slot of ["breakfast", "lunch", "dinner"] as const) {
+  for (const slot of SLOTS) {
     try {
       const { system, user } = buildSingleMealPrompt(ctx, slot, previousMeals);
       const meal = await generateJSON<GeneratedMeal>(system, user);
       results[slot] = meal;
 
-      // Extract summary for dedup in next slot
       previousMeals.push({
         slot,
-        mealTitle: meal.mealTitle ?? meal.dishName ?? "未知",
-        mainProtein: meal.mainProtein ?? "未知",
-        mainCookMethod: meal.mainCookMethod ?? "未知",
-        mainTaste: meal.mainTaste ?? "未知",
+        mealTitle: meal.mealTitle ?? meal.dishName ?? "?",
+        mainProtein: meal.mainProtein ?? "?",
+        mainCookMethod: meal.mainCookMethod ?? "?",
+        mainTaste: meal.mainTaste ?? "?",
       });
     } catch (err) {
       console.error(`Meal generation failed for ${slot}:`, err);
-      return NextResponse.json(
-        { success: false, error: { code: "AI_ERROR", message: `${slot}推荐生成失败，请稍后重试` } },
-        { status: 500 }
-      );
+      // The existing plan (if any) is untouched — nothing is deleted until all three meals succeed.
+      return apiError("AI_ERROR", format(t.api.generateFailed, { slot: t.slots[slot] }), 500);
     }
   }
 
-  // Post-validate: check allergens + forbidden ingredients
-  const allForbidden = [...healthCtx.allergies, ...healthCtx.forbiddenIngredients];
-  for (const slot of ["breakfast", "lunch", "dinner"] as const) {
-    const meal = results[slot];
-    // Check in dishes (new format)
-    if (meal.dishes) {
-      for (const dish of meal.dishes) {
-        const ingredientText = dish.ingredients.map((i) => i.name).join(" ");
-        const found = checkAllergenInText(ingredientText, allForbidden);
-        if (found.length > 0) {
-          console.warn(`Forbidden ingredient in ${slot}/${dish.dishName}: ${found.join(", ")}`);
-          dish.ingredients = dish.ingredients.filter(
-            (i) => !found.some((a) => i.name.includes(a))
-          );
-        }
-      }
-    }
-    // Check in flat ingredients (legacy compat)
-    if (meal.ingredients) {
-      const ingredientText = meal.ingredients.map((i) => i.name).join(" ");
-      const found = checkAllergenInText(ingredientText, allForbidden);
-      if (found.length > 0) {
-        meal.ingredients = meal.ingredients.filter(
-          (i) => !found.some((a) => i.name.includes(a))
-        );
-      }
-    }
-  }
+  // Backstop: remove any allergen / never-eat ingredient that slipped through
+  const forbidden = [...healthCtx.allergies, ...healthCtx.forbiddenIngredients];
+  for (const slot of SLOTS) stripForbiddenIngredients(results[slot], forbidden, slot);
 
-  // Save to DB — normalize the new format into MealItem columns
-  const mealPlan = await prisma.mealPlan.create({
-    data: {
-      userId: session.user.id,
-      date,
-      meals: {
-        create: (["breakfast", "lunch", "dinner"] as const).map((slot) => {
-          const meal = results[slot];
-          // Flatten dishes into ingredients/steps for backward compatibility
-          const allIngredients = meal.dishes
-            ? meal.dishes.flatMap((d) => d.ingredients)
-            : meal.ingredients ?? [];
-          const allSteps = meal.dishes
-            ? meal.dishes.flatMap((d) => d.steps)
-            : meal.cookingSteps ?? [];
-          const totalCookTime = meal.dishes
-            ? undefined
-            : meal.cookTimeMinutes;
-
-          return {
-            slot,
-            dishName: meal.mealTitle ?? meal.dishName ?? "未知",
-            recommendReason: meal.recommendReason ?? "",
-            cookTimeMinutes: totalCookTime ?? null,
-            difficulty: meal.difficulty ?? null,
-            servings: meal.servings ?? dietCtx.usualDiningPeople,
-            ingredients: serializeJSON(allIngredients),
-            cookingSteps: serializeJSON(allSteps),
-            nutrition: serializeJSON(meal.nutrition ?? {}),
-            alternatives: serializeJSON(
-              (meal.alternatives ?? []).map((alt) => ({
-                dishName: alt.mealTitle,
-                mealTitle: alt.mealTitle,
-                mealStructure: alt.mealStructure,
-                reason: alt.reason,
-                difference: alt.difference,
-                nutrition: meal.nutrition, // approximate
-              }))
-            ),
-            tags: serializeJSON(meal.tasteTags ?? meal.tags ?? []),
-          };
-        }),
-      },
+  const createData = {
+    userId,
+    date,
+    locale,
+    meals: {
+      create: SLOTS.map((slot) => ({ slot, ...toMealItemFields(results[slot], dietCtx.usualDiningPeople) })),
     },
-    include: { meals: true },
-  });
-
-  return NextResponse.json({ success: true, data: formatPlan(mealPlan) });
-}
-
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-function formatPlan(plan: any) {
-  return {
-    id: plan.id,
-    date: plan.date,
-    generatedAt: plan.generatedAt,
-    meals: plan.meals.map(
-      (
-        m: MealItemData & {
-          ingredients: string;
-          cookingSteps: string;
-          nutrition: string;
-          alternatives: string;
-          tags: string;
-        }
-      ) => ({
-        ...m,
-        ingredients: parseJSON(m.ingredients, []),
-        cookingSteps: parseJSON(m.cookingSteps, []),
-        nutrition: parseJSON(m.nutrition, {}),
-        alternatives: parseJSON(m.alternatives, []),
-        tags: parseJSON(m.tags, []),
-      })
-    ),
   };
+
+  try {
+    // Replace atomically: the old plan is only removed once the new one is ready.
+    const mealPlan = await prisma.$transaction(async (tx) => {
+      if (existing) await tx.mealPlan.delete({ where: { id: existing.id } });
+      return tx.mealPlan.create({ data: createData, include: { meals: true } });
+    });
+    return NextResponse.json({ success: true, data: formatMealPlan(mealPlan) });
+  } catch (err) {
+    // A concurrent request created today's plan first — return that one.
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002") {
+      const winner = await prisma.mealPlan.findUnique({
+        where: { userId_date: { userId, date } },
+        include: { meals: true },
+      });
+      if (winner) return NextResponse.json({ success: true, data: formatMealPlan(winner) });
+    }
+    console.error("Saving meal plan failed:", err);
+    return apiError("SERVER_ERROR", t.api.serverError, 500);
+  }
 }
