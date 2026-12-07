@@ -10,7 +10,8 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        // Brand primary: Teal-Green
+        // Brand primary: Teal-Green.
+        // Text/filled buttons use 600+ (white on 600 = 5.0:1, AA). 500 is for graphics.
         primary: {
           "50": "#F0FBF7",
           "100": "#DCFAEF",
@@ -22,20 +23,21 @@ const config: Config = {
           "700": "#186250",
           "800": "#134E40",
           "900": "#0F3D32",
-          DEFAULT: "#2D9C7D",
+          DEFAULT: "#1E7D63",
           foreground: "#FFFFFF",
         },
-        // Warm neutrals
+        // Warm neutrals. 500 was darkened (#8C8880 → #75716A) so tertiary text
+        // reaches 4.5:1 on white and on the page background.
         warm: {
           "50": "#FAFAF8",
           "100": "#F5F4F0",
           "200": "#ECEAE4",
           "300": "#D8D5CC",
-          "400": "#B8B4A8",
-          "500": "#8C8880",
-          "600": "#6B6760",
-          "700": "#504D47",
-          "800": "#38352F",
+          "400": "#A9A59B",
+          "500": "#75716A",
+          "600": "#5F5B54",
+          "700": "#4A4741",
+          "800": "#33302B",
           "900": "#1C1B18",
         },
         background: "#FAFAF8",
@@ -49,18 +51,18 @@ const config: Config = {
         ring: "#2D9C7D",
         muted: {
           DEFAULT: "#F5F4F0",
-          foreground: "#8C8880",
+          foreground: "#75716A",
         },
         accent: {
           DEFAULT: "#F0FBF7",
           foreground: "#186250",
         },
         destructive: {
-          DEFAULT: "#EF4444",
+          DEFAULT: "#DC2626",
           foreground: "#FFFFFF",
         },
-        success: "#22C55E",
-        warning: "#F59E0B",
+        success: "#16A34A",
+        warning: "#D97706",
       },
       borderRadius: {
         lg: "16px",
@@ -68,12 +70,18 @@ const config: Config = {
         sm: "8px",
         xl: "20px",
         "2xl": "24px",
+        "3xl": "28px",
       },
       fontFamily: {
         sans: [
-          "Noto Sans SC",
+          "var(--font-sans)",
           "PingFang SC",
+          "Hiragino Sans GB",
           "Microsoft YaHei",
+          "Noto Sans SC",
+          "Noto Sans CJK SC",
+          "Source Han Sans SC",
+          "system-ui",
           "sans-serif",
         ],
         mono: ["ui-monospace", "monospace"],
@@ -85,6 +93,11 @@ const config: Config = {
         caption: ["13px", { lineHeight: "1.5", fontWeight: "400" }],
         micro: ["11px", { lineHeight: "1.4", fontWeight: "500" }],
       },
+      boxShadow: {
+        card: "0 1px 2px rgba(28, 27, 24, 0.04), 0 2px 10px -4px rgba(28, 27, 24, 0.07)",
+        float: "0 10px 30px -10px rgba(28, 27, 24, 0.22)",
+        nav: "0 -1px 0 rgba(28, 27, 24, 0.05), 0 -10px 30px -18px rgba(28, 27, 24, 0.18)",
+      },
       maxWidth: {
         mobile: "430px",
       },
@@ -92,13 +105,22 @@ const config: Config = {
         "bottom-nav": "64px",
         topbar: "56px",
       },
+      minHeight: {
+        topbar: "56px",
+      },
       spacing: {
         safe: "env(safe-area-inset-bottom)",
       },
+      zIndex: {
+        nav: "40",
+        overlay: "50",
+      },
       animation: {
-        "fade-in": "fadeIn 0.3s ease-in-out",
-        "slide-up": "slideUp 0.3s ease-out",
+        "fade-in": "fadeIn 0.3s ease-out both",
+        "slide-up": "slideUp 0.4s cubic-bezier(0.22, 1, 0.36, 1) both",
         "pulse-dot": "pulseDot 1.4s ease-in-out infinite",
+        "sheet-up": "sheetUp 0.32s cubic-bezier(0.22, 1, 0.36, 1)",
+        pop: "pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both",
       },
       keyframes: {
         fadeIn: {
@@ -106,12 +128,20 @@ const config: Config = {
           "100%": { opacity: "1" },
         },
         slideUp: {
-          "0%": { transform: "translateY(16px)", opacity: "0" },
+          "0%": { transform: "translateY(12px)", opacity: "0" },
           "100%": { transform: "translateY(0)", opacity: "1" },
         },
         pulseDot: {
           "0%, 80%, 100%": { transform: "scale(0)", opacity: "0.5" },
           "40%": { transform: "scale(1)", opacity: "1" },
+        },
+        sheetUp: {
+          "0%": { transform: "translateY(100%)" },
+          "100%": { transform: "translateY(0)" },
+        },
+        pop: {
+          "0%": { transform: "scale(0.6)", opacity: "0" },
+          "100%": { transform: "scale(1)", opacity: "1" },
         },
       },
     },

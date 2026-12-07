@@ -1,69 +1,20 @@
 // Rule-based safety layer that runs BEFORE any AI API call
+//
+// Prompt text stays in Chinese for both UI languages (the model follows it fine and
+// it keeps one source of truth); output language is controlled in meal-prompts.ts.
 
-export interface UserHealthContext {
-  age?: number | null;
-  gender?: string | null;
-  heightCm?: number | null;
-  weightKg?: number | null;
-  targetWeightKg?: number | null;
-  activityLevel?: string | null;
+import { calculateTDEE, type NutritionInputs, type NutritionTargets } from "@/lib/nutrition";
+
+export { calculateTDEE };
+export type { NutritionTargets };
+
+export interface UserHealthContext extends NutritionInputs {
   // 4-level dietary restriction model
   allergies: string[];              // L1: 医学过敏 → 绝对排除
   chronicDiseases: string[];        // 慢病诊断 → 触发疾病规则
   medicalRestrictions: string[];    // L2: 医嘱/健康限制（控糖、低盐等）→ 结构化约束
   forbiddenIngredients: string[];   // L3: 用户明确绝对不吃 → 绝对排除
   healthGoals: string[];            // 目标驱动约束（即使无诊断也生效）
-}
-
-export interface NutritionTargets {
-  dailyCalories: number;
-  proteinG: number;
-  carbsG: number;
-  fatG: number;
-}
-
-// ─── TDEE Calculation (Mifflin-St Jeor) ──────────────────────────────────────
-
-export function calculateTDEE(ctx: UserHealthContext): NutritionTargets {
-  const age = ctx.age ?? 30;
-  const heightCm = ctx.heightCm ?? 170;
-  const weightKg = ctx.weightKg ?? 65;
-  const gender = ctx.gender ?? "male";
-
-  // BMR
-  let bmr: number;
-  if (gender === "female") {
-    bmr = 10 * weightKg + 6.25 * heightCm - 5 * age - 161;
-  } else {
-    bmr = 10 * weightKg + 6.25 * heightCm - 5 * age + 5;
-  }
-
-  // Activity multiplier
-  const multipliers: Record<string, number> = {
-    sedentary: 1.2,
-    light: 1.375,
-    moderate: 1.55,
-    active: 1.725,
-    very_active: 1.9,
-  };
-  const multiplier = multipliers[ctx.activityLevel ?? "sedentary"] ?? 1.2;
-  let tdee = Math.round(bmr * multiplier);
-
-  // Adjust for goal
-  if (ctx.targetWeightKg && ctx.weightKg) {
-    if (ctx.targetWeightKg < ctx.weightKg) {
-      tdee = Math.max(tdee - 400, gender === "female" ? 1200 : 1500);
-    } else if (ctx.targetWeightKg > ctx.weightKg) {
-      tdee = tdee + 300;
-    }
-  }
-
-  // Macro split (balanced: 30P/40C/30F)
-  const proteinG = Math.round((tdee * 0.3) / 4);
-  const carbsG = Math.round((tdee * 0.4) / 4);
-  const fatG = Math.round((tdee * 0.3) / 9);
-
-  return { dailyCalories: tdee, proteinG, carbsG, fatG };
 }
 
 // ─── Chronic Disease Rules ────────────────────────────────────────────────────
@@ -73,6 +24,16 @@ interface DiseaseRule {
   limit: string[];
   notes: string;
 }
+
+const DISEASE_NAMES: Record<string, string> = {
+  diabetes: "糖尿病",
+  hypertension: "高血压",
+  hyperlipidemia: "高血脂",
+  gout: "痛风",
+  obesity: "肥胖",
+  heart_disease: "心脏病",
+  kidney_disease: "肾病",
+};
 
 const DISEASE_RULES: Record<string, DiseaseRule> = {
   diabetes: {
@@ -106,19 +67,20 @@ export function getDiseaseConstraints(diseases: string[]): string {
   const constraints: string[] = [];
 
   for (const disease of diseases) {
+    const name = DISEASE_NAMES[disease] ?? disease;
     const rule = DISEASE_RULES[disease];
     if (rule) {
       if (rule.avoid.length > 0) {
-        constraints.push(
-          `【${disease}禁忌】绝对禁止：${rule.avoid.join("、")}`
-        );
+        constraints.push(`【${name}禁忌】绝对禁止：${rule.avoid.join("、")}`);
       }
       if (rule.limit.length > 0) {
-        constraints.push(
-          `【${disease}限制】严格限量：${rule.limit.join("、")}`
-        );
+        constraints.push(`【${name}限制】严格限量：${rule.limit.join("、")}`);
       }
-      constraints.push(`【${disease}原则】${rule.notes}`);
+      constraints.push(`【${name}原则】${rule.notes}`);
+    } else {
+      // No structured rule yet (e.g. heart / kidney disease): still tell the model
+      // about the diagnosis instead of silently dropping it.
+      constraints.push(`【慢病：${name}】请严格遵循该疾病的通用饮食原则`);
     }
   }
 
@@ -171,19 +133,79 @@ function buildGoalConstraints(goals: string[]): string {
   return lines.join("\n");
 }
 
-// ─── Allergen Post-Validation ─────────────────────────────────────────────────
+// ─── Allergen Post-Validation (backstop after the prompt-level constraints) ──
+//
+// Allergies are stored as the Chinese preset values ("花生") or free text. When the
+// UI is in English the model writes ingredient names in English ("peanuts"), so
+// each preset also lists English terms; a few common Chinese variants are included
+// too. Matching errs on the side of caution: a false positive only drops an
+// ingredient line, a false negative could hurt someone.
 
-export function checkAllergenInText(
-  text: string,
-  allergies: string[]
-): string[] {
-  const found: string[] = [];
-  for (const allergen of allergies) {
-    if (text.includes(allergen)) {
-      found.push(allergen);
-    }
+const ALLERGEN_SYNONYMS: Record<string, string[]> = {
+  花生: ["花生", "peanut"],
+  坚果: [
+    "坚果", "核桃", "杏仁", "腰果", "榛子", "开心果", "碧根果", "夏威夷果", "松子",
+    "nut", "almond", "walnut", "cashew", "pecan", "pistachio", "hazelnut", "macadamia",
+  ],
+  海鲜: [
+    "海鲜", "虾", "蟹", "贝类", "扇贝", "干贝", "蛤", "蚝", "牡蛎", "鱿鱼", "章鱼", "墨鱼",
+    "seafood", "shellfish", "shrimp", "prawn", "crab", "lobster", "clam", "oyster",
+    "mussel", "scallop", "squid", "octopus", "cuttlefish",
+  ],
+  鱼: [
+    "鱼",
+    "fish", "salmon", "cod", "tuna", "bass", "tilapia", "carp", "mackerel", "anchovy",
+    "anchovies", "sardine", "trout", "halibut", "snapper", "catfish", "eel",
+  ],
+  鸡蛋: ["鸡蛋", "蛋黄", "蛋清", "鸭蛋", "鹌鹑蛋", "皮蛋", "咸蛋", "egg"],
+  牛奶: [
+    "牛奶", "奶粉", "奶酪", "芝士", "黄油", "奶油", "酸奶", "乳清", "炼乳",
+    "milk", "buttermilk", "dairy", "cheese", "butter", "ghee", "cream", "yogurt", "yoghurt", "whey",
+  ],
+  小麦: [
+    "小麦", "面粉", "面条", "面包", "馒头", "饺子皮", "馄饨皮",
+    "wheat", "flour", "bread", "pasta", "noodle", "couscous", "semolina", "seitan",
+  ],
+  大豆: ["大豆", "黄豆", "豆腐", "豆浆", "腐竹", "豆皮", "毛豆", "酱油", "味噌", "soy", "soya", "soybean", "tofu", "edamame", "miso", "tempeh"],
+  芒果: ["芒果", "mango"],
+  桃子: ["桃子", "水蜜桃", "黄桃", "蟠桃", "油桃", "peach", "nectarine"],
+};
+
+const LATIN_ONLY = /^[\x20-\x7E]+$/;
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Expand allergy / never-eat entries into the concrete terms to search for. */
+export function expandForbiddenTerms(items: string[]): string[] {
+  const terms = new Set<string>();
+  for (const raw of items) {
+    const item = raw.trim();
+    if (!item) continue;
+    terms.add(item);
+    for (const synonym of ALLERGEN_SYNONYMS[item] ?? []) terms.add(synonym);
   }
-  return found;
+  return [...terms];
+}
+
+/**
+ * Which of `terms` occur in `text`. Chinese terms match as substrings (no word
+ * boundaries in Chinese); English terms match whole words, case-insensitively,
+ * with an optional plural — so "egg" matches "Eggs" but not "eggplant".
+ */
+export function findTerms(text: string, terms: string[]): string[] {
+  return terms.filter((term) => {
+    if (LATIN_ONLY.test(term)) {
+      return new RegExp(`\\b${escapeRegExp(term)}(?:e?s)?\\b`, "i").test(text);
+    }
+    return text.includes(term);
+  });
+}
+
+/** Returns the allergy entries (as stored) detected in `text`. */
+export function checkAllergenInText(text: string, allergies: string[]): string[] {
+  return allergies.filter((allergen) => findTerms(text, expandForbiddenTerms([allergen])).length > 0);
 }
 
 // ─── Build Safety Constraint String (4-level priority) ──────────────────────

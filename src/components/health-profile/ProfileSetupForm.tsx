@@ -1,56 +1,51 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { cn } from "@/lib/utils";
+import { useEffect, useState } from "react";
+import { CircleExclamationPoint } from "lucide-react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { Button } from "@/components/ui/Button";
+import { ChipToggle } from "@/components/ui/Chip";
+import { Field, FieldGroup, Input, Textarea } from "@/components/ui/Field";
+import { SegmentedControl } from "@/components/ui/SegmentedControl";
+import { TagInput } from "@/components/ui/TagInput";
+import {
+  ACTIVITY_LEVELS,
+  CHRONIC_DISEASES,
+  COMMON_ALLERGENS,
+  HEALTH_GOALS,
+  MEDICAL_RESTRICTIONS,
+  RANGES,
+} from "@/lib/profile-options";
+import type { UserProfileData } from "@/lib/user-profile";
+import { cn, toNumberOrNull } from "@/lib/utils";
 
-const CHRONIC_DISEASES = [
-  { value: "diabetes", label: "糖尿病" },
-  { value: "hypertension", label: "高血压" },
-  { value: "hyperlipidemia", label: "高血脂" },
-  { value: "gout", label: "痛风" },
-  { value: "obesity", label: "肥胖" },
-  { value: "heart_disease", label: "心脏病" },
-  { value: "kidney_disease", label: "肾病" },
-];
-
-const COMMON_ALLERGIES = [
-  "花生", "坚果", "海鲜", "鱼", "鸡蛋", "牛奶", "小麦", "大豆", "芒果", "桃子",
-];
-
-const ACTIVITY_LEVELS = [
-  { value: "sedentary", label: "久坐少动", desc: "几乎不运动" },
-  { value: "light", label: "轻度活动", desc: "每周1-2次" },
-  { value: "moderate", label: "中度活动", desc: "每周3-4次" },
-  { value: "active", label: "积极活动", desc: "每周5次以上" },
-];
-
-const MEDICAL_RESTRICTIONS = [
-  { value: "控糖", label: "控糖" },
-  { value: "低盐", label: "低盐" },
-  { value: "低嘌呤", label: "低嘌呤" },
-  { value: "少辛辣", label: "少辛辣" },
-  { value: "低脂", label: "低脂" },
-  { value: "高纤维", label: "高纤维" },
-];
-
-const HEALTH_GOALS = [
-  { value: "减脂", label: "减脂控重" },
-  { value: "控糖", label: "控制血糖" },
-  { value: "控血压", label: "控制血压" },
-  { value: "增肌", label: "增肌塑形" },
-  { value: "规律饮食", label: "规律饮食" },
-  { value: "维持健康", label: "维持健康" },
-];
+const STEPS = ["basic", "health", "goals"] as const;
+type Step = (typeof STEPS)[number];
 
 interface ProfileSetupFormProps {
+  /** "onboarding": first-time setup (no bottom nav). "edit": inside the app. */
+  mode?: "onboarding" | "edit";
+  /** Pre-fill without fetching (edit mode passes the profile it already has) */
+  initialProfile?: UserProfileData | null;
   returnPath?: string;
   onSaved?: () => void;
+  onCancel?: () => void;
 }
 
-export function ProfileSetupForm({ returnPath = "/home", onSaved }: ProfileSetupFormProps) {
-  const [step, setStep] = useState<"basic" | "health" | "goals">("basic");
+type Errors = Partial<Record<"age" | "gender" | "heightCm" | "weightKg" | "targetWeightKg" | "bloodSugarMmol" | "bloodPressureSys" | "bloodPressureDia", string>>;
+
+export function ProfileSetupForm({
+  mode = "onboarding",
+  initialProfile,
+  returnPath = "/home",
+  onSaved,
+  onCancel,
+}: ProfileSetupFormProps) {
+  const { t, fmt } = useI18n();
+  const [step, setStep] = useState<Step>("basic");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [errors, setErrors] = useState<Errors>({});
 
   // Basic info
   const [age, setAge] = useState("");
@@ -65,356 +60,425 @@ export function ProfileSetupForm({ returnPath = "/home", onSaved }: ProfileSetup
   const [bloodPressureSys, setBloodPressureSys] = useState("");
   const [bloodPressureDia, setBloodPressureDia] = useState("");
   const [chronicDiseases, setChronicDiseases] = useState<string[]>([]);
-  const [allergies, setAllergies] = useState<string[]>([]);
-  const [customAllergy, setCustomAllergy] = useState("");
-  const [medicalRestrictions, setMedicalRestrictions] = useState<string[]>([]);
-  const [doctorNotes, setDoctorNotes] = useState("");
 
-  // Goals & restrictions
-  const [forbiddenIngredients, setForbiddenIngredients] = useState("");
+  // Safety & goals
+  const [allergies, setAllergies] = useState<string[]>([]);
+  const [medicalRestrictions, setMedicalRestrictions] = useState<string[]>([]);
+  const [forbiddenIngredients, setForbiddenIngredients] = useState<string[]>([]);
+  const [doctorNotes, setDoctorNotes] = useState("");
   const [healthGoals, setHealthGoals] = useState<string[]>([]);
 
-  // Pre-fill from existing unified profile
+  // Pre-fill from the existing profile
   useEffect(() => {
+    function fill(p: UserProfileData) {
+      if (p.age) setAge(String(p.age));
+      if (p.gender === "male" || p.gender === "female") setGender(p.gender);
+      if (p.heightCm) setHeight(String(p.heightCm));
+      if (p.weightKg) setWeight(String(p.weightKg));
+      if (p.targetWeightKg) setTargetWeight(String(p.targetWeightKg));
+      if (p.activityLevel) setActivityLevel(p.activityLevel);
+      if (p.bloodSugarMmol) setBloodSugar(String(p.bloodSugarMmol));
+      if (p.bloodPressureSys) setBloodPressureSys(String(p.bloodPressureSys));
+      if (p.bloodPressureDia) setBloodPressureDia(String(p.bloodPressureDia));
+      if (p.chronicDiseases?.length) setChronicDiseases(p.chronicDiseases);
+      if (p.allergies?.length) setAllergies(p.allergies);
+      if (p.medicalRestrictions?.length) setMedicalRestrictions(p.medicalRestrictions);
+      if (p.doctorNotes) setDoctorNotes(p.doctorNotes);
+      if (p.forbiddenIngredients?.length) setForbiddenIngredients(p.forbiddenIngredients);
+      if (p.healthGoals?.length) setHealthGoals(p.healthGoals);
+    }
+
+    if (initialProfile) {
+      fill(initialProfile);
+      return;
+    }
     fetch("/api/user-profile")
       .then((r) => r.json())
       .then((data) => {
-        if (!data.success || !data.data) return;
-        const p = data.data;
-        if (p.age) setAge(String(p.age));
-        if (p.gender) setGender(p.gender);
-        if (p.heightCm) setHeight(String(p.heightCm));
-        if (p.weightKg) setWeight(String(p.weightKg));
-        if (p.targetWeightKg) setTargetWeight(String(p.targetWeightKg));
-        if (p.activityLevel) setActivityLevel(p.activityLevel);
-        if (p.bloodSugarMmol) setBloodSugar(String(p.bloodSugarMmol));
-        if (p.bloodPressureSys) setBloodPressureSys(String(p.bloodPressureSys));
-        if (p.bloodPressureDia) setBloodPressureDia(String(p.bloodPressureDia));
-        if (p.chronicDiseases?.length) setChronicDiseases(p.chronicDiseases);
-        if (p.allergies?.length) setAllergies(p.allergies);
-        if (p.medicalRestrictions?.length) setMedicalRestrictions(p.medicalRestrictions);
-        if (p.doctorNotes) setDoctorNotes(p.doctorNotes);
-        if (p.forbiddenIngredients?.length) setForbiddenIngredients(p.forbiddenIngredients.join("、"));
-        if (p.healthGoals?.length) setHealthGoals(p.healthGoals);
+        if (data.success && data.data) fill(data.data);
       })
       .catch(() => {});
-  }, []);
+  }, [initialProfile]);
 
-  function toggleItem(arr: string[], setArr: (v: string[]) => void, val: string) {
+  const toggle = (arr: string[], setArr: (v: string[]) => void, val: string) =>
     setArr(arr.includes(val) ? arr.filter((x) => x !== val) : [...arr, val]);
+
+  function rangeError(value: string, range: { min: number; max: number }, required: boolean): string | undefined {
+    if (!value.trim()) return required ? t.setup.errors.required : undefined;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n < range.min || n > range.max) return fmt(t.setup.errors.range, range);
+    return undefined;
   }
 
-  function addCustomAllergy() {
-    if (customAllergy.trim() && !allergies.includes(customAllergy.trim())) {
-      setAllergies([...allergies, customAllergy.trim()]);
-      setCustomAllergy("");
+  /** `requireBasics` false = only check that whatever was typed is in range. */
+  function validateStep(target: Step, requireBasics = true): boolean {
+    const next: Errors = {};
+    if (target === "basic") {
+      next.age = rangeError(age, RANGES.age, requireBasics);
+      next.gender = gender || !requireBasics ? undefined : t.setup.errors.required;
+      next.heightCm = rangeError(height, RANGES.heightCm, requireBasics);
+      next.weightKg = rangeError(weight, RANGES.weightKg, requireBasics);
+      next.targetWeightKg = rangeError(targetWeight, RANGES.weightKg, false);
     }
+    if (target === "health") {
+      next.bloodSugarMmol = rangeError(bloodSugar, RANGES.bloodSugarMmol, false);
+      next.bloodPressureSys = rangeError(bloodPressureSys, RANGES.bloodPressureSys, false);
+      next.bloodPressureDia = rangeError(bloodPressureDia, RANGES.bloodPressureDia, false);
+    }
+    const clean = Object.fromEntries(Object.entries(next).filter(([, v]) => v)) as Errors;
+    setErrors(clean);
+    return Object.keys(clean).length === 0;
+  }
+
+  function goTo(target: Step) {
+    setError("");
+    setStep(target);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function next() {
+    const index = STEPS.indexOf(step);
+    if (!validateStep(step)) return;
+    goTo(STEPS[index + 1]);
+  }
+
+  function back() {
+    setErrors({});
+    goTo(STEPS[Math.max(0, STEPS.indexOf(step) - 1)]);
+  }
+
+  /** The "basics" can be skipped during onboarding — the home page asks again. */
+  function skipBasics() {
+    setErrors({});
+    goTo("health");
   }
 
   async function handleSubmit() {
+    // Re-check ranges on the earlier steps (basics may have been skipped, so
+    // they're not required here) so the API never rejects the save.
+    if (!validateStep("basic", false)) return goTo("basic");
+    if (!validateStep("health")) return goTo("health");
+
     setLoading(true);
     setError("");
-
     try {
       const res = await fetch("/api/user-profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          age: age ? parseInt(age) : null,
+          age: toNumberOrNull(age, true),
           gender: gender || null,
-          heightCm: height ? parseFloat(height) : null,
-          weightKg: weight ? parseFloat(weight) : null,
-          targetWeightKg: targetWeight ? parseFloat(targetWeight) : null,
+          heightCm: toNumberOrNull(height),
+          weightKg: toNumberOrNull(weight),
+          targetWeightKg: toNumberOrNull(targetWeight),
           activityLevel: activityLevel || null,
-          bloodSugarMmol: bloodSugar ? parseFloat(bloodSugar) : null,
-          bloodPressureSys: bloodPressureSys ? parseInt(bloodPressureSys) : null,
-          bloodPressureDia: bloodPressureDia ? parseInt(bloodPressureDia) : null,
+          bloodSugarMmol: toNumberOrNull(bloodSugar),
+          bloodPressureSys: toNumberOrNull(bloodPressureSys, true),
+          bloodPressureDia: toNumberOrNull(bloodPressureDia, true),
           chronicDiseases,
           allergies,
           medicalRestrictions,
-          doctorNotes: doctorNotes || null,
-          forbiddenIngredients: forbiddenIngredients
-            ? forbiddenIngredients.split(/[、,，\s]+/).filter(Boolean)
-            : [],
+          doctorNotes: doctorNotes.trim() || null,
+          forbiddenIngredients,
           healthGoals,
         }),
       });
 
-      const data = await res.json();
-      if (!data.success) {
-        setError(data.error?.message ?? "保存失败");
+      const data = await res.json().catch(() => null);
+      if (!data?.success) {
+        setError(data?.error?.message ?? t.setup.saveFailed);
         return;
       }
 
-      // Mark onboarding as complete (skip AI survey)
+      // Mark onboarding as complete (the AI survey is optional)
       await fetch("/api/onboarding/complete", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ steps: ["welcome", "privacy", "profile-setup"] }),
-      });
+      }).catch(() => {});
 
-      if (onSaved) {
-        onSaved();
-      } else {
-        // Hard navigation to bypass Next.js cache
-        window.location.href = returnPath;
-      }
+      if (onSaved) onSaved();
+      else window.location.href = returnPath; // hard navigation bypasses the router cache
+    } catch {
+      setError(t.api.network);
     } finally {
       setLoading(false);
     }
   }
 
+  const stepIndex = STEPS.indexOf(step);
+  const hasErrors = Object.keys(errors).length > 0;
+  const isEdit = mode === "edit";
+
   return (
-    <div className="flex flex-1 flex-col">
-      {/* Progress */}
-      <div className="px-6 pt-8 pb-4">
-        <div className="flex items-center gap-2 mb-4">
-          {["basic", "health", "goals"].map((s) => (
-            <div key={s} className="flex items-center gap-2">
-              <div className={cn(
-                "h-2 flex-1 rounded-full transition-all",
-                step === s || (s === "basic" && ["health", "goals"].includes(step)) || (s === "health" && step === "goals")
-                  ? "bg-primary-500"
-                  : "bg-warm-200"
-              )} style={{ width: "64px" }} />
-            </div>
-          ))}
-        </div>
-        <h1 className="text-xl font-bold text-warm-900">
-          {step === "basic" && "基本信息"}
-          {step === "health" && "健康指标"}
-          {step === "goals" && "安全与目标"}
-        </h1>
-        <p className="text-sm text-warm-500 mt-1">
-          {step === "basic" && "必填项 — AI 需要这些数据计算您的营养目标"}
-          {step === "health" && "选填 — 帮助规避饮食风险，推荐填写"}
-          {step === "goals" && "重要 — 请仔细填写以保障饮食安全"}
+    <div className={cn("flex flex-col", isEdit ? "flex-1" : "min-h-dvh")}>
+      {/* Header + progress */}
+      <div className={cn("px-5 pb-2", isEdit ? "pt-4" : "pt-[max(28px,env(safe-area-inset-top))]")}>
+        <p className="text-xs font-semibold uppercase tracking-wider text-primary-700">
+          {fmt(t.setup.stepOf, { current: stepIndex + 1, total: STEPS.length })}
         </p>
-      </div>
-
-      <div className="flex-1 overflow-y-auto px-6 pb-4">
-        {step === "basic" && (
-          <div className="space-y-5 animate-fade-in">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={labelClass}>年龄</label>
-                <input type="number" value={age} onChange={(e) => setAge(e.target.value)} placeholder="岁" className={inputClass} min="1" max="120" />
-              </div>
-              <div>
-                <label className={labelClass}>性别</label>
-                <div className="flex gap-2">
-                  {[{ v: "male", l: "男" }, { v: "female", l: "女" }].map(({ v, l }) => (
-                    <button key={v} type="button" onClick={() => setGender(v as "male" | "female")}
-                      className={cn("flex-1 py-2.5 rounded-xl text-sm font-medium transition-all border",
-                        gender === v ? "bg-primary-50 border-primary-400 text-primary-700" : "bg-white border-warm-200 text-warm-600"
-                      )}>
-                      {l}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={labelClass}>身高</label>
-                <div className="relative">
-                  <input type="number" value={height} onChange={(e) => setHeight(e.target.value)} placeholder="170" className={cn(inputClass, "pr-10")} />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-warm-400">cm</span>
-                </div>
-              </div>
-              <div>
-                <label className={labelClass}>体重</label>
-                <div className="relative">
-                  <input type="number" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="65" className={cn(inputClass, "pr-8")} />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-warm-400">kg</span>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label className={labelClass}>目标体重（可选）</label>
-              <div className="relative">
-                <input type="number" value={targetWeight} onChange={(e) => setTargetWeight(e.target.value)} placeholder="理想体重" className={cn(inputClass, "pr-8")} />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-warm-400">kg</span>
-              </div>
-            </div>
-
-            <div>
-              <label className={labelClass}>活动水平</label>
-              <div className="grid grid-cols-2 gap-2">
-                {ACTIVITY_LEVELS.map(({ value, label, desc }) => (
-                  <button key={value} type="button" onClick={() => setActivityLevel(value)}
-                    className={cn("p-3 rounded-xl text-left transition-all border",
-                      activityLevel === value ? "bg-primary-50 border-primary-400" : "bg-white border-warm-200"
-                    )}>
-                    <div className={cn("text-sm font-medium", activityLevel === value ? "text-primary-700" : "text-warm-800")}>{label}</div>
-                    <div className="text-xs text-warm-400 mt-0.5">{desc}</div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {step === "health" && (
-          <div className="space-y-5 animate-fade-in">
-            <div>
-              <label className={labelClass}>空腹血糖（可选）</label>
-              <div className="relative">
-                <input type="number" step="0.1" value={bloodSugar} onChange={(e) => setBloodSugar(e.target.value)} placeholder="5.6" className={cn(inputClass, "pr-20")} />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-warm-400">mmol/L</span>
-              </div>
-              <p className="text-xs text-warm-400 mt-1">正常值：3.9-6.1 mmol/L</p>
-            </div>
-
-            <div>
-              <label className={labelClass}>血压（可选）</label>
-              <div className="flex items-center gap-2">
-                <div className="relative flex-1">
-                  <input type="number" value={bloodPressureSys} onChange={(e) => setBloodPressureSys(e.target.value)} placeholder="120" className={cn(inputClass, "pr-12")} />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-warm-400">收缩</span>
-                </div>
-                <span className="text-warm-400 font-medium">/</span>
-                <div className="relative flex-1">
-                  <input type="number" value={bloodPressureDia} onChange={(e) => setBloodPressureDia(e.target.value)} placeholder="80" className={cn(inputClass, "pr-12")} />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-warm-400">舒张</span>
-                </div>
-              </div>
-            </div>
-
-            <div>
-              <label className={labelClass}>慢性病史（可多选）</label>
-              <div className="flex flex-wrap gap-2">
-                {CHRONIC_DISEASES.map(({ value, label }) => (
-                  <button key={value} type="button" onClick={() => toggleItem(chronicDiseases, setChronicDiseases, value)}
-                    className={cn("px-3 py-1.5 rounded-full text-sm font-medium transition-all border",
-                      chronicDiseases.includes(value) ? "bg-primary-100 border-primary-400 text-primary-700" : "bg-white border-warm-200 text-warm-600"
-                    )}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {step === "goals" && (
-          <div className="space-y-5 animate-fade-in">
-            {/* Allergies */}
-            <div>
-              <label className={labelClass}>过敏食物（重要）</label>
-              <p className="text-xs text-warm-400 mb-2">AI 推荐将严格排除这些食材</p>
-              <div className="flex flex-wrap gap-2 mb-2">
-                {COMMON_ALLERGIES.map((item) => (
-                  <button key={item} type="button" onClick={() => toggleItem(allergies, setAllergies, item)}
-                    className={cn("px-3 py-1.5 rounded-full text-sm font-medium transition-all border",
-                      allergies.includes(item) ? "bg-red-50 border-red-300 text-red-700" : "bg-white border-warm-200 text-warm-600"
-                    )}>
-                    {item}
-                  </button>
-                ))}
-              </div>
-              <div className="flex gap-2">
-                <input value={customAllergy} onChange={(e) => setCustomAllergy(e.target.value)} placeholder="其他过敏食物" className={cn(inputClass, "flex-1")}
-                  onKeyDown={(e) => e.key === "Enter" && addCustomAllergy()} />
-                <button type="button" onClick={addCustomAllergy} className="px-4 py-2.5 rounded-xl bg-warm-100 text-warm-700 text-sm font-medium hover:bg-warm-200 transition-colors">
-                  添加
-                </button>
-              </div>
-              {allergies.filter((a) => !COMMON_ALLERGIES.includes(a)).map((a) => (
-                <span key={a} className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-red-50 border border-red-300 text-red-700 text-sm mr-2 mt-2">
-                  {a}
-                  <button onClick={() => setAllergies(allergies.filter((x) => x !== a))} className="ml-0.5 hover:text-red-900">×</button>
-                </span>
-              ))}
-            </div>
-
-            {/* Medical restrictions */}
-            <div>
-              <label className={labelClass}>医嘱限制</label>
-              <p className="text-xs text-warm-400 mb-2">医生要求的饮食限制（可多选）</p>
-              <div className="flex flex-wrap gap-2">
-                {MEDICAL_RESTRICTIONS.map(({ value, label }) => (
-                  <button key={value} type="button" onClick={() => toggleItem(medicalRestrictions, setMedicalRestrictions, value)}
-                    className={cn("px-3 py-1.5 rounded-full text-sm font-medium transition-all border",
-                      medicalRestrictions.includes(value) ? "bg-amber-50 border-amber-300 text-amber-700" : "bg-white border-warm-200 text-warm-600"
-                    )}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Forbidden ingredients */}
-            <div>
-              <label className={labelClass}>绝对不吃的食材</label>
-              <p className="text-xs text-warm-400 mb-2">非过敏但坚决不接受的食材，用顿号分隔</p>
-              <input value={forbiddenIngredients} onChange={(e) => setForbiddenIngredients(e.target.value)}
-                placeholder="例如：猪肉、动物血" className={inputClass} />
-            </div>
-
-            {/* Doctor notes */}
-            <div>
-              <label className={labelClass}>医嘱备注（可选）</label>
-              <textarea value={doctorNotes} onChange={(e) => setDoctorNotes(e.target.value)}
-                placeholder="例如：医生建议禁食生冷、每日食盐不超过3克"
-                className={cn(inputClass, "h-20 resize-none")} />
-            </div>
-
-            {/* Health goals */}
-            <div>
-              <label className={labelClass}>健康目标</label>
-              <p className="text-xs text-warm-400 mb-2">希望通过饮食达成的目标（可多选）</p>
-              <div className="flex flex-wrap gap-2">
-                {HEALTH_GOALS.map(({ value, label }) => (
-                  <button key={value} type="button" onClick={() => toggleItem(healthGoals, setHealthGoals, value)}
-                    className={cn("px-3 py-1.5 rounded-full text-sm font-medium transition-all border",
-                      healthGoals.includes(value) ? "bg-primary-100 border-primary-400 text-primary-700" : "bg-white border-warm-200 text-warm-600"
-                    )}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {error && (
-        <div className="mx-6 mb-2">
-          <p className="text-sm text-red-500 bg-red-50 rounded-xl px-3 py-2">{error}</p>
+        <div className="mt-2.5 flex gap-1.5" aria-hidden={!isEdit}>
+          {STEPS.map((s, i) => {
+            const bar = (
+              <span className={cn("block h-1.5 rounded-full transition-colors duration-300", i <= stepIndex ? "bg-primary-600" : "bg-warm-200")} />
+            );
+            // In edit mode the bars double as tabs to jump between sections
+            return isEdit ? (
+              <button
+                key={s}
+                type="button"
+                onClick={() => goTo(s)}
+                aria-label={t.setup.steps[s].title}
+                aria-current={s === step ? "step" : undefined}
+                className="flex-1 cursor-pointer py-2"
+              >
+                {bar}
+              </button>
+            ) : (
+              <span key={s} className="flex-1 py-2">
+                {bar}
+              </span>
+            );
+          })}
         </div>
-      )}
+        <h1 className="mt-3 text-[22px] font-bold tracking-tight text-warm-900">{t.setup.steps[step].title}</h1>
+        <p className="mt-1 text-sm text-warm-600">{t.setup.steps[step].desc}</p>
+      </div>
 
-      {/* Footer buttons */}
-      <div className="px-6 pb-8 pt-2 space-y-2">
+      <div key={step} className="flex-1 space-y-6 px-5 pb-6 pt-4 animate-fade-in">
         {step === "basic" && (
           <>
-            <button onClick={() => setStep("health")} className={primaryBtn}>下一步</button>
-            <button onClick={() => setStep("health")} className={skipBtn}>跳过（可稍后填写）</button>
+            <div className="grid grid-cols-2 gap-3">
+              <Field htmlFor="ps-age" label={t.fields.age} error={errors.age}>
+                <Input
+                  id="ps-age"
+                  type="number"
+                  inputMode="numeric"
+                  value={age}
+                  onChange={(e) => setAge(e.target.value)}
+                  placeholder={t.setup.agePlaceholder}
+                  min={RANGES.age.min}
+                  max={RANGES.age.max}
+                  invalid={!!errors.age}
+                />
+              </Field>
+              <FieldGroup id="ps-gender" legend={t.fields.gender} error={errors.gender}>
+                <SegmentedControl
+                  label={t.fields.gender}
+                  size="lg"
+                  value={gender}
+                  onChange={(v) => setGender(v)}
+                  invalid={!!errors.gender}
+                  options={[
+                    { value: "male" as const, label: t.options.gender.male },
+                    { value: "female" as const, label: t.options.gender.female },
+                  ]}
+                />
+              </FieldGroup>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <Field htmlFor="ps-height" label={t.fields.heightCm} error={errors.heightCm}>
+                <Input id="ps-height" type="number" inputMode="decimal" value={height} onChange={(e) => setHeight(e.target.value)} placeholder="170" unit="cm" invalid={!!errors.heightCm} />
+              </Field>
+              <Field htmlFor="ps-weight" label={t.fields.weightKg} error={errors.weightKg}>
+                <Input id="ps-weight" type="number" inputMode="decimal" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="65" unit="kg" invalid={!!errors.weightKg} />
+              </Field>
+            </div>
+
+            <Field htmlFor="ps-target" label={t.fields.targetWeightKg} optional error={errors.targetWeightKg}>
+              <Input
+                id="ps-target"
+                type="number"
+                inputMode="decimal"
+                value={targetWeight}
+                onChange={(e) => setTargetWeight(e.target.value)}
+                placeholder={t.setup.targetWeightPlaceholder}
+                unit="kg"
+                invalid={!!errors.targetWeightKg}
+              />
+            </Field>
+
+            <FieldGroup id="ps-activity" legend={t.fields.activityLevel}>
+              <div role="radiogroup" aria-label={t.fields.activityLevel} className="grid grid-cols-2 gap-2">
+                {ACTIVITY_LEVELS.map((value) => {
+                  const selected = activityLevel === value;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => setActivityLevel(value)}
+                      className={cn(
+                        "cursor-pointer rounded-2xl border p-3.5 text-left transition-colors",
+                        selected ? "border-primary-500 bg-primary-50 ring-1 ring-primary-500" : "border-warm-200 bg-white hover:bg-warm-50"
+                      )}
+                    >
+                      <span className={cn("block text-sm font-semibold", selected ? "text-primary-800" : "text-warm-900")}>
+                        {t.options.activity[value]}
+                      </span>
+                      <span className="mt-0.5 block text-xs text-warm-500">{t.options.activityDesc[value]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </FieldGroup>
           </>
         )}
+
         {step === "health" && (
           <>
-            <button onClick={() => setStep("goals")} className={primaryBtn}>下一步</button>
-            <button onClick={() => setStep("basic")} className={skipBtn}>上一步</button>
+            <Field htmlFor="ps-sugar" label={t.fields.bloodSugarMmol} optional hint={t.setup.bloodSugarHint} error={errors.bloodSugarMmol}>
+              <Input id="ps-sugar" type="number" inputMode="decimal" step="0.1" value={bloodSugar} onChange={(e) => setBloodSugar(e.target.value)} placeholder="5.6" unit="mmol/L" invalid={!!errors.bloodSugarMmol} className="pr-24" />
+            </Field>
+
+            <FieldGroup id="ps-bp" legend={t.fields.bloodPressure} optional error={errors.bloodPressureSys ?? errors.bloodPressureDia}>
+              <div className="flex items-center gap-2">
+                <div className="flex-1">
+                  <label htmlFor="ps-bp-sys" className="sr-only">{t.setup.systolic}</label>
+                  <Input id="ps-bp-sys" type="number" inputMode="numeric" value={bloodPressureSys} onChange={(e) => setBloodPressureSys(e.target.value)} placeholder="120" unit={t.setup.systolic} invalid={!!errors.bloodPressureSys} className="pr-20" />
+                </div>
+                <span className="text-lg text-warm-400" aria-hidden>/</span>
+                <div className="flex-1">
+                  <label htmlFor="ps-bp-dia" className="sr-only">{t.setup.diastolic}</label>
+                  <Input id="ps-bp-dia" type="number" inputMode="numeric" value={bloodPressureDia} onChange={(e) => setBloodPressureDia(e.target.value)} placeholder="80" unit={t.setup.diastolic} invalid={!!errors.bloodPressureDia} className="pr-20" />
+                </div>
+              </div>
+            </FieldGroup>
+
+            <FieldGroup id="ps-chronic" legend={t.fields.chronicDiseases} hint={t.setup.multiSelect}>
+              <div className="flex flex-wrap gap-2">
+                {CHRONIC_DISEASES.map((value) => (
+                  <ChipToggle
+                    key={value}
+                    label={t.options.chronic[value]}
+                    selected={chronicDiseases.includes(value)}
+                    onToggle={() => toggle(chronicDiseases, setChronicDiseases, value)}
+                    tone="warning"
+                  />
+                ))}
+              </div>
+            </FieldGroup>
           </>
         )}
+
         {step === "goals" && (
           <>
-            <button onClick={handleSubmit} disabled={loading} className={cn(primaryBtn, "disabled:opacity-60")}>
-              {loading ? "保存中…" : "保存并继续"}
-            </button>
-            <button onClick={() => setStep("health")} className={skipBtn}>上一步</button>
+            <FieldGroup id="ps-allergies" legend={t.fields.allergies} hint={t.setup.allergiesHint}>
+              <div className="mb-3 flex flex-wrap gap-2">
+                {COMMON_ALLERGENS.map((value) => (
+                  <ChipToggle
+                    key={value}
+                    label={t.options.allergens[value]}
+                    selected={allergies.includes(value)}
+                    onToggle={() => toggle(allergies, setAllergies, value)}
+                    tone="danger"
+                  />
+                ))}
+              </div>
+              <label htmlFor="ps-allergy-custom" className="sr-only">{t.setup.customAllergyPlaceholder}</label>
+              <TagInput
+                id="ps-allergy-custom"
+                values={allergies}
+                onChange={setAllergies}
+                hiddenValues={COMMON_ALLERGENS}
+                placeholder={t.setup.customAllergyPlaceholder}
+                tone="danger"
+              />
+            </FieldGroup>
+
+            <FieldGroup id="ps-restrictions" legend={t.fields.medicalRestrictions} hint={t.setup.restrictionsHint}>
+              <div className="flex flex-wrap gap-2">
+                {MEDICAL_RESTRICTIONS.map((value) => (
+                  <ChipToggle
+                    key={value}
+                    label={t.options.restrictions[value]}
+                    selected={medicalRestrictions.includes(value)}
+                    onToggle={() => toggle(medicalRestrictions, setMedicalRestrictions, value)}
+                    tone="warning"
+                  />
+                ))}
+              </div>
+            </FieldGroup>
+
+            <Field htmlFor="ps-forbidden" label={t.fields.forbiddenIngredients} hint={t.setup.forbiddenHint}>
+              <TagInput
+                id="ps-forbidden"
+                values={forbiddenIngredients}
+                onChange={setForbiddenIngredients}
+                placeholder={t.setup.forbiddenPlaceholder}
+              />
+            </Field>
+
+            <Field htmlFor="ps-notes" label={t.fields.doctorNotes} optional>
+              <Textarea
+                id="ps-notes"
+                value={doctorNotes}
+                onChange={(e) => setDoctorNotes(e.target.value)}
+                placeholder={t.setup.doctorNotesPlaceholder}
+                maxLength={500}
+              />
+            </Field>
+
+            <FieldGroup id="ps-goals" legend={t.fields.healthGoals} hint={t.setup.goalsHint}>
+              <div className="flex flex-wrap gap-2">
+                {HEALTH_GOALS.map((value) => (
+                  <ChipToggle
+                    key={value}
+                    label={t.options.goals[value]}
+                    selected={healthGoals.includes(value)}
+                    onToggle={() => toggle(healthGoals, setHealthGoals, value)}
+                  />
+                ))}
+              </div>
+            </FieldGroup>
           </>
         )}
       </div>
+
+      {/* Footer actions — sticky, and above the bottom nav when inside the app */}
+      <div
+        className={cn(
+          "sticky z-10 space-y-2 border-t border-warm-100 bg-white/95 px-5 pt-3 backdrop-blur",
+          isEdit ? "bottom-[calc(64px+env(safe-area-inset-bottom))] pb-3" : "bottom-0 pb-[max(20px,env(safe-area-inset-bottom))]"
+        )}
+      >
+        {(error || hasErrors) && (
+          <p role="alert" className="flex items-center gap-1.5 pb-1 text-sm font-medium text-red-600">
+            <CircleExclamationPoint className="h-4 w-4 shrink-0" aria-hidden />
+            {error || t.setup.errors.check}
+          </p>
+        )}
+
+        {step === "goals" ? (
+          <Button onClick={handleSubmit} loading={loading}>
+            {loading ? t.common.saving : isEdit ? t.setup.saveChanges : t.setup.saveAndContinue}
+          </Button>
+        ) : (
+          <Button onClick={next}>{t.common.next}</Button>
+        )}
+
+        {step === "basic" ? (
+          isEdit ? (
+            onCancel && (
+              <Button variant="ghost" size="md" onClick={onCancel}>
+                {t.common.cancel}
+              </Button>
+            )
+          ) : (
+            <Button variant="ghost" size="md" onClick={skipBasics}>
+              {t.setup.skipForNow}
+            </Button>
+          )
+        ) : (
+          <Button variant="ghost" size="md" onClick={back}>
+            {t.common.previous}
+          </Button>
+        )}
+      </div>
+      {/* Keeps the sticky footer clear of the fixed bottom nav at the end of the page */}
+      {isEdit && <div aria-hidden className="h-[calc(64px+env(safe-area-inset-bottom))]" />}
     </div>
   );
 }
-
-const labelClass = "block text-sm font-medium text-warm-700 mb-1.5";
-const inputClass = "w-full rounded-xl border border-warm-200 bg-white px-4 py-2.5 text-sm text-warm-900 placeholder-warm-400 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100 transition-all";
-const primaryBtn = "w-full py-3.5 rounded-xl bg-primary-500 text-white font-semibold hover:bg-primary-600 active:scale-[0.98] transition-all shadow-sm shadow-primary-200";
-const skipBtn = "w-full py-2.5 rounded-xl text-warm-500 text-sm font-medium text-center hover:text-warm-700 transition-colors";

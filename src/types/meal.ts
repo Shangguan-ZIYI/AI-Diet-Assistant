@@ -1,3 +1,5 @@
+import type { Locale } from "@/i18n/config";
+
 export interface Ingredient {
   name: string;
   amount: string;
@@ -17,64 +19,67 @@ export interface NutritionInfo {
   fiberG?: number;
 }
 
-/** A single dish within a meal (主菜/配菜/汤/主食) */
+/** A single dish within a meal (主菜/配菜/汤/主食 — or Main/Side/Soup/Staple in English) */
 export interface DishItem {
   dishName: string;
-  role: string; // "主菜" | "配菜" | "汤" | "主食"
+  role: string;
   cookMethod?: string;
   ingredients: Ingredient[];
   steps: CookingStep[];
 }
 
-/** A complete meal (整顿饭) — replaces the old single-dish MealItemData */
+/** A complete meal (整顿饭) */
 export interface MealItemData {
   id: string;
   slot: string;
-  // New: whole-meal fields
-  dishName: string; // mealTitle (kept as dishName for DB compat)
-  mealStructure?: string; // e.g. "两菜一汤配米饭"
+  dishName: string; // the meal title (column kept as dishName for DB compat)
   recommendReason: string;
   imageUrl?: string | null;
   cookTimeMinutes?: number | null;
   difficulty?: string | null;
   servings: number;
-  // New: multi-dish structure
-  dishes?: DishItem[];
-  // Legacy compat: flat ingredients/steps (for meals without dishes[])
+  /** Per-dish recipes. Empty for meals generated before this column existed. */
+  dishes: DishItem[];
+  // Flattened from dishes (legacy meals only have these)
   ingredients: Ingredient[];
   cookingSteps: CookingStep[];
   nutrition: NutritionInfo;
-  tasteTags?: string[];
   alternatives: AlternativeMeal[];
   tags: string[];
   createdAt: string;
 }
 
-/** Alternative meal summary (not full detail in MVP) */
+/**
+ * An alternative for a meal slot. Fresh AI alternatives are summaries only (their
+ * recipe is generated when the user switches to them). An entry with `previous`
+ * is the meal that was shown before a switch, with its full recipe kept, so
+ * switching back is instant.
+ */
 export interface AlternativeMeal {
   mealTitle: string;
   mealStructure?: string;
   reason: string;
   difference?: string;
-  nutrition?: NutritionInfo;
-  // Legacy compat fields
-  dishName?: string;
+  nutrition?: Partial<NutritionInfo>;
   tags?: string[];
-  difficulty?: string;
-  cookTimeMinutes?: number;
+  difficulty?: string | null;
+  cookTimeMinutes?: number | null;
+  previous?: boolean;
+  // Full recipe snapshot (present on `previous` entries)
+  recommendReason?: string;
+  servings?: number;
+  dishes?: DishItem[];
+  ingredients?: Ingredient[];
+  cookingSteps?: CookingStep[];
+  // Legacy compat
+  dishName?: string;
 }
 
 export interface MealPlanData {
   id: string;
   date: string;
   generatedAt: string;
+  /** Language the plan's AI text was written in */
+  locale: Locale;
   meals: MealItemData[];
-}
-
-export interface DailyNutrition {
-  totalCalories: number;
-  totalProtein: number;
-  totalCarbs: number;
-  totalFat: number;
-  targetCalories: number;
 }

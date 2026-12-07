@@ -1,23 +1,40 @@
 import { z } from "zod";
+import type { Dictionary } from "@/i18n";
+import { fieldLabel } from "@/lib/profile-options";
+import { format } from "@/i18n/config";
+
+// Custom messages are keys into `t.validation` (see localizeZodError), so API
+// errors come back in the user's language.
 
 // ─── Auth ─────────────────────────────────────────────────────────────────────
 
 export const RegisterSchema = z.object({
   identifier: z
     .string()
-    .min(1, "请输入手机号或邮箱")
+    .trim()
+    .min(1, "identifierRequired")
     .refine(
       (v) => /^1[3-9]\d{9}$/.test(v) || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),
-      "请输入有效的手机号或邮箱"
+      "identifierInvalid"
     ),
-  password: z.string().min(6, "密码至少6位").max(100),
-  name: z.string().min(1, "请输入姓名").max(50).optional(),
+  password: z.string().min(6, "passwordMin").max(100),
+  name: z.string().trim().min(1, "nameRequired").max(50).optional(),
 });
 
 export const LoginSchema = z.object({
-  identifier: z.string().min(1, "请输入手机号或邮箱"),
-  password: z.string().min(1, "请输入密码"),
+  identifier: z.string().min(1, "identifierRequired"),
+  password: z.string().min(1, "passwordRequired"),
 });
+
+/** First zod issue → a message in the user's language. */
+export function localizeZodError(error: z.ZodError, t: Dictionary): string {
+  const issue = error.errors[0];
+  if (!issue) return t.api.invalidInput;
+  const custom = (t.validation as Record<string, string>)[issue.message];
+  if (custom) return custom;
+  const field = issue.path[0];
+  return field != null ? format(t.api.invalidField, { field: fieldLabel(t, String(field)) }) : t.api.invalidInput;
+}
 
 // ─── Unified User Profile ────────────────────────────────────────────────────
 // All fields optional/nullable to support partial updates from any source

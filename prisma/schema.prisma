@@ -219,6 +219,7 @@ model MealPlan {
   date        String // "YYYY-MM-DD"
   generatedAt DateTime @default(now())
   aiModel     String   @default("claude-sonnet-4-6")
+  locale      String   @default("zh") // UI language the plan's AI text was generated in: "zh" | "en"
 
   meals MealItem[]
   user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -237,8 +238,9 @@ model MealItem {
   cookTimeMinutes Int?
   difficulty      String? // "easy"|"medium"|"hard"
   servings        Int      @default(1)
-  ingredients     String // JSON: Ingredient[]
-  cookingSteps    String // JSON: CookingStep[]
+  dishes          String   @default("[]") // JSON: DishItem[] (主菜/配菜/汤/主食, each with its own ingredients + steps)
+  ingredients     String // JSON: Ingredient[] (flattened from dishes, legacy compat)
+  cookingSteps    String // JSON: CookingStep[] (flattened from dishes, legacy compat)
   nutrition       String // JSON: NutritionInfo
   alternatives    String   @default("[]") // JSON: AlternativeDish[]
   tags            String   @default("[]") // JSON: string[]

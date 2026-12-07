@@ -1,10 +1,10 @@
 # AI Diet Assistant
 
-A full-stack prototype for dietary profile collection, AI-assisted meal planning, meal feedback, health records, and reminders. The interface is primarily in Chinese.
+A full-stack prototype for dietary profile collection, AI-assisted meal planning, meal feedback, health records, and reminders. The interface is available in English and Chinese: the language can be switched on the welcome and sign-in screens or under Me → Settings, and AI-generated content follows the selected language.
 
 ## Stack
 
-Next.js, React, TypeScript, NextAuth credentials authentication, Prisma with SQLite, Tailwind CSS, and DeepSeek through the OpenAI-compatible SDK.
+Next.js, React, TypeScript, NextAuth credentials authentication, Prisma with SQLite, Tailwind CSS, Lucide icons, and DeepSeek through the OpenAI-compatible SDK.
 
 ## Local setup
 
@@ -33,4 +33,4 @@ This is a prototype, not a production medical application. The presence of valid
 
 No API keys, authentication secrets, local databases, or user records are included. Keep local environment files out of version control. AI features require a configured DeepSeek key.
 
-This repository is an early prototype. Dependency installation, production builds, and live AI requests have not been verified as part of preparing this public repository.
+This repository is an early prototype. On the current version, `npm run build` and the TypeScript compiler pass locally. A clean `npm ci` install and live AI requests have not been verified, because no working API key is included.

@@ -1,29 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth";
-import { authOptions } from "@/lib/auth";
-import { UserProfileSchema } from "@/lib/validations";
-import {
-  getUserProfileRaw,
-  upsertUserProfile,
-  getProfileCompleteness,
-} from "@/lib/user-profile";
+import { apiError, getRouteContext } from "@/lib/api";
+import { UserProfileSchema, localizeZodError } from "@/lib/validations";
+import { getUserProfileRaw, upsertUserProfile, getProfileCompleteness } from "@/lib/user-profile";
 
 export async function GET() {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
-    return NextResponse.json(
-      { success: false, error: { code: "UNAUTHORIZED", message: "请先登录" } },
-      { status: 401 }
-    );
-  }
+  const { userId, unauthorized } = await getRouteContext();
+  if (!userId) return unauthorized();
 
-  const profile = await getUserProfileRaw(session.user.id);
+  const profile = await getUserProfileRaw(userId);
 
   if (!profile) {
     return NextResponse.json({
       success: true,
       data: null,
-      completeness: { percentage: 0, missingCriticalFields: ["age", "gender", "heightCm", "weightKg"], missingSections: ["basicInfo", "healthMetrics", "dietaryRestrictions", "dietaryPreferences", "lifestyleContext", "healthGoals"] },
+      completeness: {
+        percentage: 0,
+        missingCriticalFields: ["age", "gender", "heightCm", "weightKg"],
+        missingSections: ["basicInfo", "healthMetrics", "dietaryRestrictions", "dietaryPreferences", "lifestyleContext", "healthGoals"],
+      },
     });
   }
 
@@ -35,27 +29,13 @@ export async function GET() {
 }
 
 export async function PUT(req: NextRequest) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
-    return NextResponse.json(
-      { success: false, error: { code: "UNAUTHORIZED", message: "请先登录" } },
-      { status: 401 }
-    );
-  }
+  const { userId, t, unauthorized } = await getRouteContext();
+  if (!userId) return unauthorized();
 
-  const body = await req.json();
+  const body = await req.json().catch(() => ({}));
   const parsed = UserProfileSchema.safeParse(body);
   if (!parsed.success) {
-    return NextResponse.json(
-      {
-        success: false,
-        error: {
-          code: "VALIDATION_ERROR",
-          message: parsed.error.errors[0].message,
-        },
-      },
-      { status: 400 }
-    );
+    return apiError("VALIDATION_ERROR", localizeZodError(parsed.error, t), 400);
   }
 
   // Filter out undefined fields so we only update what was provided
@@ -66,7 +46,7 @@ export async function PUT(req: NextRequest) {
     }
   }
 
-  const profile = await upsertUserProfile(session.user.id, updates);
+  const profile = await upsertUserProfile(userId, updates);
 
   return NextResponse.json({
     success: true,

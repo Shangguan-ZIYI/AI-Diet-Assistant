@@ -1,9 +1,14 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { CircleCheck, Droplet, HeartPulse, Scale, Sparkles, TriangleExclamationPoint, type LucideIcon } from "lucide-react";
+import { useI18n } from "@/i18n/I18nProvider";
+import type { Dictionary } from "@/i18n";
 import { TopBar } from "@/components/layout/TopBar";
 import { PageContainer } from "@/components/layout/PageContainer";
-import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Field";
+import { cn, todayString, toNumberOrNull } from "@/lib/utils";
 
 interface HealthRecord {
   id: string;
@@ -15,181 +20,239 @@ interface HealthRecord {
   note: string | null;
 }
 
-function getAnomalyHint(record: HealthRecord): string | null {
+function getAnomalyHint(record: HealthRecord, t: Dictionary): string | null {
   const hints: string[] = [];
-  if (record.bloodSugarMmol && record.bloodSugarMmol > 7) {
-    hints.push("血糖偏高，建议关注饮食中的碳水摄入");
-  }
-  if (record.bloodPressureSys && record.bloodPressureSys > 140) {
-    hints.push("收缩压偏高，建议减少高钠食物");
-  }
-  if (record.bloodPressureDia && record.bloodPressureDia > 90) {
-    hints.push("舒张压偏高，建议注意饮食清淡");
-  }
+  if (record.bloodSugarMmol && record.bloodSugarMmol > 7) hints.push(t.records.hints.sugarHigh);
+  if (record.bloodPressureSys && record.bloodPressureSys > 140) hints.push(t.records.hints.sysHigh);
+  if (record.bloodPressureDia && record.bloodPressureDia > 90) hints.push(t.records.hints.diaHigh);
   if (hints.length === 0) return null;
-  return hints.join("；") + "（仅供参考，请遵医嘱）";
+  return hints.join(t.records.hints.separator) + t.records.hints.disclaimer;
+}
+
+function MetricCard({
+  icon: Icon,
+  tone,
+  title,
+  htmlFor,
+  hint,
+  children,
+}: {
+  icon: LucideIcon;
+  tone: string;
+  title: string;
+  htmlFor?: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="rounded-3xl border border-warm-200/70 bg-white p-4 shadow-card">
+      <div className="mb-3 flex items-center gap-2.5">
+        <span className={cn("flex h-9 w-9 items-center justify-center rounded-xl", tone)} aria-hidden>
+          <Icon className="h-[18px] w-[18px]" />
+        </span>
+        {htmlFor ? (
+          <label htmlFor={htmlFor} className="text-[15px] font-semibold text-warm-900">
+            {title}
+          </label>
+        ) : (
+          <h3 className="text-[15px] font-semibold text-warm-900">{title}</h3>
+        )}
+      </div>
+      {children}
+      {hint && <p className="mt-2 text-xs text-warm-500">{hint}</p>}
+    </div>
+  );
 }
 
 export default function RecordsPage() {
+  const { t, fmt, languageTag } = useI18n();
   const [weight, setWeight] = useState("");
   const [bloodSugar, setBloodSugar] = useState("");
   const [bpSys, setBpSys] = useState("");
   const [bpDia, setBpDia] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<"idle" | "saved" | "error">("idle");
   const [records, setRecords] = useState<HealthRecord[]>([]);
   const [loadingRecords, setLoadingRecords] = useState(true);
 
-  // Fetch recent records
   useEffect(() => {
     fetch("/api/health-records")
       .then((r) => r.json())
       .then((data) => {
-        if (data.success && data.data) {
-          setRecords(data.data.slice(0, 7));
-        }
+        if (data.success && data.data) setRecords(data.data.slice(0, 7));
       })
       .catch(() => {})
       .finally(() => setLoadingRecords(false));
   }, []);
 
+  const hasAnyValue = [weight, bloodSugar, bpSys, bpDia].some((v) => v.trim() !== "");
+
   async function handleSave() {
+    if (!hasAnyValue || saving) return;
+    setSaving(true);
+    setStatus("idle");
     try {
       const res = await fetch("/api/health-records", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          recordDate: new Date().toISOString().split("T")[0],
-          weightKg: weight ? parseFloat(weight) : null,
-          bloodSugarMmol: bloodSugar ? parseFloat(bloodSugar) : null,
-          bloodPressureSys: bpSys ? parseInt(bpSys) : null,
-          bloodPressureDia: bpDia ? parseInt(bpDia) : null,
+          recordDate: todayString(),
+          weightKg: toNumberOrNull(weight),
+          bloodSugarMmol: toNumberOrNull(bloodSugar),
+          bloodPressureSys: toNumberOrNull(bpSys, true),
+          bloodPressureDia: toNumberOrNull(bpDia, true),
         }),
       });
-      const data = await res.json();
-      if (data.success) {
-        setSaved(true);
-        setTimeout(() => setSaved(false), 2000);
-        // Refresh records
-        setRecords((prev) => [data.data, ...prev].slice(0, 7));
-        // Clear form
-        setWeight("");
-        setBloodSugar("");
-        setBpSys("");
-        setBpDia("");
+      const data = await res.json().catch(() => null);
+      if (!data?.success) {
+        setStatus("error");
+        return;
       }
-    } catch (e) {
-      console.error(e);
+      setStatus("saved");
+      setTimeout(() => setStatus((s) => (s === "saved" ? "idle" : s)), 2500);
+      setRecords((prev) => [data.data, ...prev].slice(0, 7));
+      setWeight("");
+      setBloodSugar("");
+      setBpSys("");
+      setBpDia("");
+    } catch {
+      setStatus("error");
+    } finally {
+      setSaving(false);
     }
   }
 
-  const inputClass = "w-full rounded-xl border border-warm-200 bg-white px-4 py-2.5 text-sm text-warm-900 placeholder-warm-400 outline-none focus:border-primary-400 focus:ring-2 focus:ring-primary-100 transition-all";
+  const formatRecordDate = useMemo(() => {
+    const formatter = new Intl.DateTimeFormat(languageTag, { month: "short", day: "numeric", weekday: "short" });
+    return (ymd: string) => {
+      const [y, m, d] = ymd.split("-").map(Number);
+      return y && m && d ? formatter.format(new Date(y, m - 1, d)) : ymd;
+    };
+  }, [languageTag]);
+
+  const todayLabel = new Date().toLocaleDateString(languageTag, { month: "long", day: "numeric" });
 
   return (
     <>
-      <TopBar title="健康记录" showBack />
+      <TopBar title={t.records.title} showBack />
       <PageContainer>
-        <p className="text-sm text-warm-500 mb-5">
-          {new Date().toLocaleDateString("zh-CN", { month: "long", day: "numeric" })} · 今日数据
-        </p>
+        <p className="mb-4 text-sm font-medium text-warm-600">{fmt(t.records.today, { date: todayLabel })}</p>
 
-        {/* Input form */}
-        <div className="space-y-4">
-          <div className="rounded-2xl bg-white border border-warm-100 p-4 space-y-4">
-            <h3 className="text-sm font-semibold text-warm-800">体重</h3>
-            <div className="relative">
-              <input type="number" step="0.1" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="65.0" className={cn(inputClass, "pr-10")} />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-warm-400">kg</span>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-white border border-warm-100 p-4 space-y-4">
-            <h3 className="text-sm font-semibold text-warm-800">血糖</h3>
-            <div className="relative">
-              <input type="number" step="0.1" value={bloodSugar} onChange={(e) => setBloodSugar(e.target.value)} placeholder="5.6" className={cn(inputClass, "pr-20")} />
-              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-warm-400">mmol/L</span>
-            </div>
-            <p className="text-xs text-warm-400">正常范围：3.9-6.1 mmol/L</p>
-          </div>
-
-          <div className="rounded-2xl bg-white border border-warm-100 p-4 space-y-4">
-            <h3 className="text-sm font-semibold text-warm-800">血压</h3>
-            <div className="flex items-center gap-2">
-              <div className="relative flex-1">
-                <input type="number" value={bpSys} onChange={(e) => setBpSys(e.target.value)} placeholder="120" className={cn(inputClass, "pr-12")} />
-                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-warm-400">收缩</span>
-              </div>
-              <span className="text-warm-400">/</span>
-              <div className="relative flex-1">
-                <input type="number" value={bpDia} onChange={(e) => setBpDia(e.target.value)} placeholder="80" className={cn(inputClass, "pr-12")} />
-                <span className="absolute right-2 top-1/2 -translate-y-1/2 text-xs text-warm-400">舒张</span>
-              </div>
-            </div>
-            <p className="text-xs text-warm-400">正常范围：收缩压 90-139，舒张压 60-89 mmHg</p>
-          </div>
-        </div>
-
-        <button
-          onClick={handleSave}
-          className="mt-6 w-full py-3.5 rounded-xl bg-primary-500 text-white font-semibold hover:bg-primary-600 active:scale-[0.98] transition-all shadow-sm shadow-primary-200"
+        <form
+          className="space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSave();
+          }}
         >
-          {saved ? "✓ 保存成功" : "保存记录"}
-        </button>
+          <MetricCard icon={Scale} tone="bg-amber-100 text-amber-700" title={t.records.weight} htmlFor="rec-weight">
+            <Input id="rec-weight" type="number" inputMode="decimal" step="0.1" value={weight} onChange={(e) => setWeight(e.target.value)} placeholder="65.0" unit="kg" />
+          </MetricCard>
 
-        {/* Recent records */}
-        <div className="mt-8">
-          <h3 className="text-base font-semibold text-warm-900 mb-3">最近记录</h3>
+          <MetricCard icon={Droplet} tone="bg-sky-100 text-sky-700" title={t.records.bloodSugar} htmlFor="rec-sugar" hint={t.records.sugarRange}>
+            <Input id="rec-sugar" type="number" inputMode="decimal" step="0.1" value={bloodSugar} onChange={(e) => setBloodSugar(e.target.value)} placeholder="5.6" unit="mmol/L" className="pr-24" />
+          </MetricCard>
+
+          <MetricCard icon={HeartPulse} tone="bg-rose-100 text-rose-700" title={t.records.bloodPressure} hint={t.records.bpRange}>
+            <div className="flex items-center gap-2">
+              <div className="flex-1">
+                <label htmlFor="rec-sys" className="sr-only">{t.records.systolic}</label>
+                <Input id="rec-sys" type="number" inputMode="numeric" value={bpSys} onChange={(e) => setBpSys(e.target.value)} placeholder="120" unit={t.records.systolic} className="pr-16" />
+              </div>
+              <span className="text-lg text-warm-400" aria-hidden>/</span>
+              <div className="flex-1">
+                <label htmlFor="rec-dia" className="sr-only">{t.records.diastolic}</label>
+                <Input id="rec-dia" type="number" inputMode="numeric" value={bpDia} onChange={(e) => setBpDia(e.target.value)} placeholder="80" unit={t.records.diastolic} className="pr-16" />
+              </div>
+            </div>
+          </MetricCard>
+
+          <div className="pt-2">
+            <Button
+              type="submit"
+              loading={saving}
+              disabled={!hasAnyValue}
+              icon={status === "saved" ? <CircleCheck className="h-[18px] w-[18px]" aria-hidden /> : undefined}
+            >
+              {saving ? t.common.saving : status === "saved" ? t.records.saved : t.records.save}
+            </Button>
+            <p
+              role={status === "error" ? "alert" : undefined}
+              className={cn("mt-2 text-center text-xs", status === "error" ? "font-medium text-red-600" : "text-warm-500")}
+            >
+              {status === "error" ? t.records.saveFailed : !hasAnyValue ? t.records.enterOne : " "}
+            </p>
+          </div>
+        </form>
+
+        {/* Recent */}
+        <section className="mt-6" aria-labelledby="recent-title">
+          <h2 id="recent-title" className="mb-3 text-base font-bold tracking-tight text-warm-900">
+            {t.records.recent}
+          </h2>
 
           {loadingRecords && (
-            <div className="space-y-2">
+            <div className="space-y-2" aria-hidden>
               {[1, 2, 3].map((i) => (
-                <div key={i} className="rounded-xl bg-warm-50 p-3 animate-pulse">
-                  <div className="h-4 w-20 bg-warm-100 rounded mb-2" />
-                  <div className="h-3 w-40 bg-warm-100 rounded" />
+                <div key={i} className="animate-pulse rounded-2xl bg-white p-4">
+                  <div className="mb-2 h-3.5 w-24 rounded-full bg-warm-100" />
+                  <div className="h-3 w-44 rounded-full bg-warm-100" />
                 </div>
               ))}
             </div>
           )}
 
           {!loadingRecords && records.length === 0 && (
-            <div className="rounded-xl bg-warm-50 border border-warm-100 p-4 text-center">
-              <p className="text-sm text-warm-400">还没有记录，保存今日数据后这里会显示历史</p>
+            <div className="rounded-3xl border border-dashed border-warm-300 bg-warm-50 p-5 text-center">
+              <p className="text-sm text-warm-500">{t.records.empty}</p>
             </div>
           )}
 
           {!loadingRecords && records.length > 0 && (
-            <div className="space-y-2">
+            <ul className="space-y-2">
               {records.map((record) => {
-                const anomaly = getAnomalyHint(record);
-                const values: string[] = [];
-                if (record.weightKg) values.push(`体重 ${record.weightKg}kg`);
-                if (record.bloodSugarMmol) values.push(`血糖 ${record.bloodSugarMmol}`);
-                if (record.bloodPressureSys && record.bloodPressureDia) {
-                  values.push(`血压 ${record.bloodPressureSys}/${record.bloodPressureDia}`);
-                }
+                const anomaly = getAnomalyHint(record, t);
+                const values = [
+                  record.weightKg != null && { label: t.records.weight, value: `${record.weightKg} kg` },
+                  record.bloodSugarMmol != null && { label: t.records.bloodSugar, value: `${record.bloodSugarMmol} mmol/L` },
+                  record.bloodPressureSys != null &&
+                    record.bloodPressureDia != null && {
+                      label: t.records.bloodPressure,
+                      value: `${record.bloodPressureSys}/${record.bloodPressureDia}`,
+                    },
+                ].filter(Boolean) as Array<{ label: string; value: string }>;
 
                 return (
-                  <div key={record.id} className="rounded-xl bg-white border border-warm-100 p-3">
-                    <div className="flex items-center justify-between mb-1">
-                      <span className="text-xs font-medium text-warm-500">{record.recordDate}</span>
-                    </div>
-                    <p className="text-sm text-warm-800">
-                      {values.length > 0 ? values.join(" · ") : "无数据"}
-                    </p>
-                    {anomaly && (
-                      <p className="text-xs text-amber-600 mt-1">{anomaly}</p>
+                  <li key={record.id} className="rounded-2xl border border-warm-200/70 bg-white p-4 shadow-card">
+                    <p className="text-xs font-semibold text-warm-500">{formatRecordDate(record.recordDate)}</p>
+                    {values.length > 0 ? (
+                      <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+                        {values.map(({ label, value }) => (
+                          <div key={label}>
+                            <dt className="text-[11px] text-warm-500">{label}</dt>
+                            <dd className="text-[15px] font-semibold tabular-nums text-warm-900">{value}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : (
+                      <p className="mt-1 text-sm text-warm-500">{t.records.noData}</p>
                     )}
-                  </div>
+                    {anomaly && (
+                      <p className="mt-2.5 flex items-start gap-1.5 rounded-xl bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-900">
+                        <TriangleExclamationPoint className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
+                        {anomaly}
+                      </p>
+                    )}
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
-        </div>
+        </section>
 
-        {/* Relationship hint */}
-        <div className="mt-6 rounded-xl bg-primary-50 border border-primary-100 p-3 text-center">
-          <p className="text-xs text-primary-600">
-            您的健康数据会帮助 AI 生成更适合您的饮食推荐
-          </p>
+        <div className="mt-6 flex items-center gap-2.5 rounded-2xl border border-primary-100 bg-primary-50 px-4 py-3">
+          <Sparkles className="h-4 w-4 shrink-0 text-primary-700" aria-hidden />
+          <p className="text-xs text-primary-900">{t.records.footer}</p>
         </div>
       </PageContainer>
     </>

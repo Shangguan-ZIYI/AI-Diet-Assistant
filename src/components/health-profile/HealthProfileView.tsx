@@ -1,22 +1,27 @@
 "use client";
 
-import { cn } from "@/lib/utils";
+import Link from "next/link";
+import {
+  Activity,
+  CircleCheck,
+  ClipboardList,
+  HeartPulse,
+  MessageCircleHeart,
+  Pencil,
+  ShieldCheck,
+  Stethoscope,
+  Target,
+  Utensils,
+  type LucideIcon,
+} from "lucide-react";
+import { useI18n } from "@/i18n/I18nProvider";
+import { joinList, optionLabel } from "@/i18n";
+import { Button } from "@/components/ui/Button";
+import { Tag } from "@/components/ui/Chip";
+import { calculateBMI, getBmiCategory, BMI_BOUNDS, type BmiCategory } from "@/lib/nutrition";
+import { fieldLabel, formatProfileValue } from "@/lib/profile-options";
 import type { UserProfileData, ProfileCompleteness } from "@/lib/user-profile";
-
-const ACTIVITY_LABELS: Record<string, string> = {
-  sedentary: "久坐少动", light: "轻度活动", moderate: "中度活动", active: "积极活动", very_active: "高强度活动",
-};
-const CHRONIC_LABELS: Record<string, string> = {
-  diabetes: "糖尿病", hypertension: "高血压", hyperlipidemia: "高血脂",
-  gout: "痛风", obesity: "肥胖", heart_disease: "心脏病", kidney_disease: "肾病",
-};
-const DIET_STYLE_LABELS: Record<string, string> = {
-  balanced: "均衡饮食", low_carb: "低碳减脂", vegetarian: "素食为主",
-  vegan: "纯素食", mediterranean: "地中海饮食",
-};
-const COOKING_LABELS: Record<string, string> = {
-  none: "不会做饭", basic: "基础烹饪", intermediate: "比较熟练", advanced: "厨艺不错",
-};
+import { cn } from "@/lib/utils";
 
 interface HealthProfileViewProps {
   profile: UserProfileData;
@@ -24,194 +29,270 @@ interface HealthProfileViewProps {
   onEdit: () => void;
 }
 
-function InfoItem({ label, value }: { label: string; value: string | number | null | undefined }) {
-  if (!value) return null;
+const BMI_STYLE: Record<BmiCategory, { text: string; chip: string }> = {
+  underweight: { text: "text-sky-700", chip: "bg-sky-100 text-sky-800" },
+  normal: { text: "text-green-700", chip: "bg-green-100 text-green-800" },
+  overweight: { text: "text-amber-700", chip: "bg-amber-100 text-amber-900" },
+  obese: { text: "text-red-700", chip: "bg-red-100 text-red-800" },
+};
+
+// BMI scale shown from 15 to 35
+const SCALE_MIN = 15;
+const SCALE_MAX = 35;
+const pct = (v: number) => ((Math.min(Math.max(v, SCALE_MIN), SCALE_MAX) - SCALE_MIN) / (SCALE_MAX - SCALE_MIN)) * 100;
+
+function Section({ icon: Icon, title, children }: { icon: LucideIcon; title: string; children: React.ReactNode }) {
   return (
-    <div>
-      <span className="text-xs text-warm-400">{label}</span>
-      <div className="text-sm font-medium text-warm-800 mt-0.5">{value}</div>
-    </div>
+    <section className="rounded-3xl border border-warm-200/70 bg-white p-4 shadow-card">
+      <h2 className="mb-3.5 flex items-center gap-2 text-sm font-semibold text-warm-900">
+        <Icon className="h-4 w-4 text-primary-600" aria-hidden />
+        {title}
+      </h2>
+      {children}
+    </section>
   );
 }
 
-function TagList({ items, color }: { items: string[]; color: "red" | "amber" | "primary" | "teal" }) {
-  if (!items.length) return null;
-  const colors = {
-    red: "bg-red-50 border-red-200 text-red-700",
-    amber: "bg-amber-50 border-amber-200 text-amber-700",
-    primary: "bg-primary-50 border-primary-200 text-primary-700",
-    teal: "bg-teal-50 border-teal-200 text-teal-700",
-  };
+function Stat({ label, value }: { label: string; value: string | null }) {
+  if (!value) return null;
   return (
-    <div className="flex flex-wrap gap-2">
-      {items.map((item) => (
-        <span key={item} className={cn("px-3 py-1.5 rounded-full border text-xs font-medium", colors[color])}>
-          {CHRONIC_LABELS[item] ?? item}
-        </span>
-      ))}
+    <div className="min-w-0">
+      <dt className="text-xs text-warm-500">{label}</dt>
+      <dd className="mt-0.5 truncate text-[15px] font-semibold text-warm-900">{value}</dd>
     </div>
   );
 }
 
 export function HealthProfileView({ profile: p, completeness, onEdit }: HealthProfileViewProps) {
-  const bmi = p.heightCm && p.weightKg
-    ? (p.weightKg / (p.heightCm / 100) ** 2).toFixed(1)
-    : null;
-  const bmiCategory = bmi
-    ? Number(bmi) < 18.5 ? "偏瘦" : Number(bmi) < 24 ? "正常" : Number(bmi) < 28 ? "超重" : "肥胖"
-    : null;
-  const bmiColor = bmi
-    ? Number(bmi) < 18.5 ? "text-blue-600" : Number(bmi) < 24 ? "text-green-600" : Number(bmi) < 28 ? "text-amber-600" : "text-red-600"
-    : "";
+  const { t, fmt } = useI18n();
+  const value = (field: string, v: unknown) => (v == null || v === "" ? null : formatProfileValue(t, field, v));
+
+  const bmi = calculateBMI(p.heightCm, p.weightKg);
+  const bmiCategory = bmi != null ? getBmiCategory(bmi) : null;
+  const complete = (completeness?.percentage ?? 0) >= 100;
+
+  const safetyGroups: Array<{ field: string; items: string[]; map?: Record<string, string>; tone: "danger" | "warning" }> = [
+    { field: "allergies", items: p.allergies, map: t.options.allergens, tone: "danger" },
+    { field: "forbiddenIngredients", items: p.forbiddenIngredients, tone: "danger" },
+    { field: "medicalRestrictions", items: p.medicalRestrictions, map: t.options.restrictions, tone: "warning" },
+    { field: "chronicDiseases", items: p.chronicDiseases, map: t.options.chronic, tone: "warning" },
+  ];
+  const hasSafety = safetyGroups.some((g) => g.items.length > 0);
+
+  const prefs: Array<[string, unknown]> = [
+    ["tastePref", p.tastePref],
+    ["cuisinePref", p.cuisinePref],
+    ["dietStyle", p.dietStyle],
+    ["staplePreference", p.staplePreference],
+    ["proteinPreference", p.proteinPreference],
+    ["cookingMethodPref", p.cookingMethodPref],
+    ["cookingAbility", p.cookingAbility],
+    ["maxCookTimeMinutes", p.maxCookTimeMinutes],
+    ["budgetPerMeal", p.budgetPerMeal],
+    ["usualDiningPeople", p.usualDiningPeople > 1 ? p.usualDiningPeople : null],
+  ];
+  const filledPrefs = prefs.filter(([, v]) => (Array.isArray(v) ? v.length > 0 : v != null && v !== ""));
 
   return (
-    <div className="flex flex-1 flex-col px-6 pt-4 pb-8">
-      {/* Completeness bar — always visible */}
+    <div className="space-y-3 px-4 pb-[calc(96px+env(safe-area-inset-bottom))] pt-4">
+      {/* Completeness */}
       {completeness && (
-        <div className={cn(
-          "rounded-2xl border p-4 mb-4",
-          completeness.percentage >= 100 ? "bg-green-50 border-green-200" : "bg-amber-50 border-amber-200"
-        )}>
-          <div className="flex items-center justify-between mb-2">
-            <span className={cn("text-xs font-medium", completeness.percentage >= 100 ? "text-green-700" : "text-amber-700")}>
-              {completeness.percentage >= 100 ? "档案已完善" : "档案完整度"}
+        <section
+          className={cn(
+            "rounded-3xl border p-4",
+            complete ? "border-green-200 bg-green-50" : "border-amber-200 bg-amber-50"
+          )}
+        >
+          <div className="flex items-center justify-between">
+            <span className={cn("flex items-center gap-1.5 text-sm font-semibold", complete ? "text-green-800" : "text-amber-900")}>
+              {complete && <CircleCheck className="h-4 w-4" aria-hidden />}
+              {complete ? t.profileView.complete : t.profileView.completeness}
             </span>
-            <span className={cn("text-xs font-bold", completeness.percentage >= 100 ? "text-green-700" : "text-amber-700")}>
+            <span className={cn("text-sm font-bold tabular-nums", complete ? "text-green-800" : "text-amber-900")}>
               {completeness.percentage}%
             </span>
           </div>
-          <div className={cn("h-2 rounded-full", completeness.percentage >= 100 ? "bg-green-100" : "bg-amber-100")}>
+          <div
+            className={cn("mt-2.5 h-2 overflow-hidden rounded-full", complete ? "bg-green-100" : "bg-amber-100")}
+            role="progressbar"
+            aria-valuenow={completeness.percentage}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-label={t.profileView.completeness}
+          >
             <div
-              className={cn("h-2 rounded-full transition-all", completeness.percentage >= 100 ? "bg-green-400" : "bg-amber-400")}
+              className={cn("h-full rounded-full transition-all duration-700", complete ? "bg-green-500" : "bg-amber-500")}
               style={{ width: `${completeness.percentage}%` }}
             />
           </div>
           {completeness.missingCriticalFields.length > 0 && (
-            <p className="text-xs text-amber-600 mt-2">
-              还差 {completeness.missingCriticalFields.length} 项关键信息：{completeness.missingCriticalFields.map(f => {
-                const labels: Record<string, string> = { age: "年龄", gender: "性别", heightCm: "身高", weightKg: "体重" };
-                return labels[f] ?? f;
-              }).join("、")}
-              <span className="block mt-1 text-amber-500">补全后 AI 推荐会更准确</span>
+            <p className="mt-2.5 text-xs leading-relaxed text-amber-900">
+              {fmt(t.profileView.missingCritical, {
+                fields: joinList(t, completeness.missingCriticalFields.map((f) => fieldLabel(t, f))),
+              })}
+              <span className="block text-amber-800/80">{t.profileView.moreAccurate}</span>
             </p>
           )}
-          {completeness.percentage >= 100 && (
-            <p className="text-xs text-green-600 mt-2">AI 已根据您的完整档案生成个性化推荐</p>
-          )}
-        </div>
+          {complete && <p className="mt-2 text-xs text-green-800">{t.profileView.aiUsesFull}</p>}
+        </section>
       )}
 
-      {/* BMI Hero */}
-      {bmi && (
-        <div className="rounded-2xl bg-gradient-to-br from-primary-50 to-teal-50 border border-primary-100 p-5 mb-4 text-center">
-          <div className="text-xs text-warm-500 mb-1">BMI 指数</div>
-          <div className={cn("text-3xl font-bold", bmiColor)}>{bmi}</div>
-          <div className={cn("text-sm font-medium mt-1", bmiColor)}>{bmiCategory}</div>
-          {p.targetWeightKg && p.weightKg && p.targetWeightKg !== p.weightKg && (
-            <div className="text-xs text-warm-400 mt-2">
-              目标体重 {p.targetWeightKg} kg（距目标 {Math.abs(p.weightKg - p.targetWeightKg).toFixed(1)} kg）
+      {/* BMI */}
+      {bmi != null && bmiCategory && (
+        <section className="rounded-3xl border border-primary-100 bg-gradient-to-br from-primary-50 via-white to-teal-50/60 p-5 shadow-card">
+          <div className="flex items-end justify-between">
+            <div>
+              <p className="text-xs font-medium text-warm-600">{t.profileView.bmi}</p>
+              <p className={cn("mt-1 text-4xl font-bold tabular-nums tracking-tight", BMI_STYLE[bmiCategory].text)}>{bmi.toFixed(1)}</p>
             </div>
-          )}
-        </div>
-      )}
+            <span className={cn("rounded-full px-3 py-1 text-sm font-semibold", BMI_STYLE[bmiCategory].chip)}>
+              {t.profileView.bmiCategory[bmiCategory]}
+            </span>
+          </div>
 
-      {/* Basic Info */}
-      <div className="rounded-2xl bg-white border border-warm-100 p-4 mb-3">
-        <h3 className="text-sm font-semibold text-warm-800 mb-3">基本信息</h3>
-        <div className="grid grid-cols-3 gap-x-4 gap-y-3">
-          <InfoItem label="年龄" value={p.age ? `${p.age} 岁` : null} />
-          <InfoItem label="性别" value={p.gender === "male" ? "男" : p.gender === "female" ? "女" : null} />
-          <InfoItem label="活动水平" value={ACTIVITY_LABELS[p.activityLevel ?? ""] ?? null} />
-          <InfoItem label="身高" value={p.heightCm ? `${p.heightCm} cm` : null} />
-          <InfoItem label="体重" value={p.weightKg ? `${p.weightKg} kg` : null} />
-          <InfoItem label="目标体重" value={p.targetWeightKg ? `${p.targetWeightKg} kg` : null} />
-        </div>
-      </div>
+          {/* Scale: underweight | normal | overweight | obese, with a marker */}
+          <div className="relative mt-5" aria-hidden>
+            <div className="flex h-2 overflow-hidden rounded-full">
+              <span className="bg-sky-300" style={{ width: `${pct(BMI_BOUNDS.underweight)}%` }} />
+              <span className="bg-green-400" style={{ width: `${pct(BMI_BOUNDS.overweight) - pct(BMI_BOUNDS.underweight)}%` }} />
+              <span className="bg-amber-400" style={{ width: `${pct(BMI_BOUNDS.obese) - pct(BMI_BOUNDS.overweight)}%` }} />
+              <span className="flex-1 bg-red-400" />
+            </div>
+            <span
+              className="absolute top-1/2 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-[3px] border-white bg-warm-900 shadow"
+              style={{ left: `${pct(bmi)}%` }}
+            />
+            {/* Tick labels sit under the actual category boundaries */}
+            <div className="relative mt-2.5 h-3 text-[10px] tabular-nums text-warm-500">
+              {[BMI_BOUNDS.underweight, BMI_BOUNDS.overweight, BMI_BOUNDS.obese].map((bound) => (
+                <span key={bound} className="absolute -translate-x-1/2" style={{ left: `${pct(bound)}%` }}>
+                  {bound}
+                </span>
+              ))}
+            </div>
+          </div>
 
-      {/* Health Metrics */}
-      {(p.bloodSugarMmol || p.bloodPressureSys) && (
-        <div className="rounded-2xl bg-white border border-warm-100 p-4 mb-3">
-          <h3 className="text-sm font-semibold text-warm-800 mb-3">健康指标</h3>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-            <InfoItem label="空腹血糖" value={p.bloodSugarMmol ? `${p.bloodSugarMmol} mmol/L` : null} />
-            {p.bloodPressureSys && p.bloodPressureDia && (
-              <InfoItem label="血压" value={`${p.bloodPressureSys}/${p.bloodPressureDia} mmHg`} />
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-warm-600">
+            {p.targetWeightKg && p.weightKg && p.targetWeightKg !== p.weightKg ? (
+              <span className="flex items-center gap-1">
+                <Target className="h-3.5 w-3.5 text-primary-600" aria-hidden />
+                {fmt(t.profileView.toTarget, {
+                  target: p.targetWeightKg,
+                  diff: Math.abs(p.weightKg - p.targetWeightKg).toFixed(1),
+                })}
+              </span>
+            ) : (
+              <span />
             )}
+            <span className="text-warm-500">{t.profileView.bmiStandard}</span>
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Health Goals */}
+      {/* Basics */}
+      <Section icon={ClipboardList} title={t.profileView.sections.basic}>
+        <dl className="grid grid-cols-3 gap-x-3 gap-y-4">
+          <Stat label={t.fields.age} value={value("age", p.age)} />
+          <Stat label={t.fields.gender} value={p.gender ? optionLabel(t.options.gender, p.gender) : null} />
+          <Stat label={t.fields.heightCm} value={value("heightCm", p.heightCm)} />
+          <Stat label={t.fields.weightKg} value={value("weightKg", p.weightKg)} />
+          <Stat label={t.fields.targetWeightKg} value={value("targetWeightKg", p.targetWeightKg)} />
+        </dl>
+        {p.activityLevel && (
+          <div className="mt-4 flex items-center gap-2 rounded-2xl bg-warm-50 px-3 py-2.5">
+            <Activity className="h-4 w-4 shrink-0 text-primary-600" aria-hidden />
+            <span className="text-xs text-warm-600">{t.fields.activityLevel}</span>
+            <span className="ml-auto text-sm font-semibold text-warm-900">{optionLabel(t.options.activity, p.activityLevel)}</span>
+          </div>
+        )}
+      </Section>
+
+      {/* Health metrics */}
+      {(p.bloodSugarMmol || (p.bloodPressureSys && p.bloodPressureDia)) && (
+        <Section icon={HeartPulse} title={t.profileView.sections.metrics}>
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-4">
+            <Stat label={t.fields.bloodSugarMmol} value={value("bloodSugarMmol", p.bloodSugarMmol)} />
+            <Stat
+              label={t.fields.bloodPressure}
+              value={p.bloodPressureSys && p.bloodPressureDia ? `${p.bloodPressureSys}/${p.bloodPressureDia} mmHg` : null}
+            />
+          </dl>
+        </Section>
+      )}
+
+      {/* Food safety: allergies, never-eat, doctor's limits, conditions */}
+      <Section icon={ShieldCheck} title={t.profileView.sections.safety}>
+        {hasSafety ? (
+          <div className="space-y-3.5">
+            {safetyGroups
+              .filter((g) => g.items.length > 0)
+              .map((g) => (
+                <div key={g.field}>
+                  <p className="mb-1.5 text-xs text-warm-500">{fieldLabel(t, g.field)}</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {g.items.map((item) => (
+                      <Tag key={item} tone={g.tone}>
+                        {g.map ? optionLabel(g.map, item) : item}
+                      </Tag>
+                    ))}
+                  </div>
+                </div>
+              ))}
+          </div>
+        ) : (
+          <p className="text-sm text-warm-500">{t.profileView.noRestrictions}</p>
+        )}
+      </Section>
+
+      {/* Goals */}
       {p.healthGoals.length > 0 && (
-        <div className="rounded-2xl bg-white border border-warm-100 p-4 mb-3">
-          <h3 className="text-sm font-semibold text-warm-800 mb-3">健康目标</h3>
-          <TagList items={p.healthGoals} color="primary" />
-        </div>
-      )}
-
-      {/* Chronic Diseases */}
-      {p.chronicDiseases.length > 0 && (
-        <div className="rounded-2xl bg-white border border-warm-100 p-4 mb-3">
-          <h3 className="text-sm font-semibold text-warm-800 mb-3">慢性病史</h3>
-          <TagList items={p.chronicDiseases} color="amber" />
-        </div>
-      )}
-
-      {/* Allergies */}
-      {p.allergies.length > 0 && (
-        <div className="rounded-2xl bg-white border border-warm-100 p-4 mb-3">
-          <h3 className="text-sm font-semibold text-warm-800 mb-3">过敏食物</h3>
-          <TagList items={p.allergies} color="red" />
-        </div>
-      )}
-
-      {/* Medical Restrictions */}
-      {p.medicalRestrictions.length > 0 && (
-        <div className="rounded-2xl bg-white border border-warm-100 p-4 mb-3">
-          <h3 className="text-sm font-semibold text-warm-800 mb-3">医嘱限制</h3>
-          <TagList items={p.medicalRestrictions} color="amber" />
-        </div>
-      )}
-
-      {/* Forbidden Ingredients */}
-      {p.forbiddenIngredients.length > 0 && (
-        <div className="rounded-2xl bg-white border border-warm-100 p-4 mb-3">
-          <h3 className="text-sm font-semibold text-warm-800 mb-3">绝对不吃</h3>
-          <TagList items={p.forbiddenIngredients} color="red" />
-        </div>
-      )}
-
-      {/* Diet Preferences */}
-      {(p.tastePref.length > 0 || p.cuisinePref.length > 0 || p.dietStyle) && (
-        <div className="rounded-2xl bg-white border border-warm-100 p-4 mb-3">
-          <h3 className="text-sm font-semibold text-warm-800 mb-3">饮食偏好</h3>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-            {p.tastePref.length > 0 && <InfoItem label="口味" value={p.tastePref.join("、")} />}
-            {p.cuisinePref.length > 0 && <InfoItem label="菜系" value={p.cuisinePref.join("、")} />}
-            {p.dietStyle && <InfoItem label="饮食风格" value={DIET_STYLE_LABELS[p.dietStyle] ?? p.dietStyle} />}
-            {p.proteinPreference.length > 0 && <InfoItem label="蛋白偏好" value={p.proteinPreference.join("、")} />}
-            {p.cookingMethodPref.length > 0 && <InfoItem label="烹饪方式" value={p.cookingMethodPref.join("、")} />}
-            {p.budgetPerMeal && <InfoItem label="每餐预算" value={`${p.budgetPerMeal} 元`} />}
-            {p.cookingAbility && <InfoItem label="烹饪能力" value={COOKING_LABELS[p.cookingAbility] ?? p.cookingAbility} />}
-            {p.usualDiningPeople > 1 && <InfoItem label="用餐人数" value={`${p.usualDiningPeople} 人`} />}
+        <Section icon={Target} title={t.profileView.sections.goals}>
+          <div className="flex flex-wrap gap-1.5">
+            {p.healthGoals.map((goal) => (
+              <Tag key={goal} tone="primary">
+                {optionLabel(t.options.goals, goal)}
+              </Tag>
+            ))}
           </div>
-        </div>
+        </Section>
       )}
 
-      {/* Doctor Notes */}
+      {/* Food preferences (from the AI chat) */}
+      <Section icon={Utensils} title={t.profileView.sections.prefs}>
+        {filledPrefs.length > 0 ? (
+          <dl className="grid grid-cols-2 gap-x-3 gap-y-4">
+            {filledPrefs.map(([field, v]) => (
+              <div key={field} className="min-w-0">
+                <dt className="text-xs text-warm-500">{fieldLabel(t, field)}</dt>
+                <dd className="mt-0.5 text-sm font-semibold leading-snug text-warm-900">{formatProfileValue(t, field, v)}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm text-warm-500">{t.profileView.prefsEmpty}</p>
+            <Link
+              href="/ai-survey"
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-primary-50 px-3 py-2 text-sm font-semibold text-primary-700 hover:bg-primary-100"
+            >
+              <MessageCircleHeart className="h-4 w-4" aria-hidden />
+              {t.profileView.prefsEmptyAction}
+            </Link>
+          </div>
+        )}
+      </Section>
+
       {p.doctorNotes && (
-        <div className="rounded-2xl bg-white border border-warm-100 p-4 mb-3">
-          <h3 className="text-sm font-semibold text-warm-800 mb-3">医嘱备注</h3>
-          <p className="text-sm text-warm-700">{p.doctorNotes}</p>
-        </div>
+        <Section icon={Stethoscope} title={t.profileView.sections.doctorNotes}>
+          <p className="whitespace-pre-line text-sm leading-relaxed text-warm-700">{p.doctorNotes}</p>
+        </Section>
       )}
 
-      <button
-        onClick={onEdit}
-        className="mt-4 w-full py-3.5 rounded-xl border border-primary-200 text-primary-600 font-semibold hover:bg-primary-50 transition-colors"
-      >
-        编辑档案
-      </button>
+      <div className="pt-2">
+        <Button variant="outline" onClick={onEdit} icon={<Pencil className="h-4 w-4" aria-hidden />}>
+          {t.profileView.edit}
+        </Button>
+      </div>
     </div>
   );
 }
